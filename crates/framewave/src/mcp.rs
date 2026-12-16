@@ -137,6 +137,30 @@ mod tests {
     }
 
     #[test]
+    fn tools_carry_safety_hints() {
+        let tools = crate::tools::list();
+        let hint = |name: &str, key: &str| {
+            tools
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap_or_else(|| panic!("no tool {name}"))["annotations"][key]
+                .as_bool()
+                .unwrap()
+        };
+        for name in crate::tools::READ_ONLY {
+            assert!(hint(name, "readOnlyHint"), "{name}");
+        }
+        assert!(!hint("add", "readOnlyHint"));
+        assert!(!hint("delete", "destructiveHint"), "edits can be undone");
+        assert!(hint("render", "destructiveHint"));
+        assert!(
+            tools
+                .iter()
+                .all(|t| t["annotations"]["openWorldHint"] == false)
+        );
+    }
+
+    #[test]
     fn tool_errors_are_results_not_crashes() {
         let r = handle(&json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"info","arguments":{"project":"missing.fw.json"}}})).unwrap();
         assert_eq!(r["result"]["isError"], true);
