@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Framewave",
+  "version": "0.2.0",
+  "identifier": "dev.framewave.app",
+  "build": {
+    "frontendDist": "../../app/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": { "script": "npm run dev", "cwd": "../../app", "wait": false },
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "../../app" }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Framewave",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 960,
+        "minHeight": 600,
+        "backgroundColor": "#0e0f13"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' fwframe: http://fwframe.localhost fwthumb: http://fwthumb.localhost blob: data:; connect-src 'self' ipc: http://ipc.localhost fwframe: http://fwframe.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "shortDescription": "Video editor for people and AI agents",
+    "license": "MIT OR Apache-2.0"
+  }
+}

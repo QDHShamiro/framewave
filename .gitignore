@@ -8,3 +8,4 @@ target/
 graphify-out/
 node_modules/
 dist/
+crates/framewave-app/gen/

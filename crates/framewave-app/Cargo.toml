@@ -1,0 +1,39 @@
+[package]
+name = "framewave-app"
+description = "Framewave desktop app: live preview and timeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "framewave-app"
+path = "src/main.rs"
+
+[features]
+# Serve the built frontend (app/dist). `cargo run --no-default-features`
+# loads the Vite dev server instead, for hot reload.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+fw-core.workspace = true
+fw-media.workspace = true
+fw-render.workspace = true
+fw-plugins.workspace = true
+framewave = { path = "../framewave" }
+tauri = { version = "2", features = [] }
+cpal = "0.18.2"
+jpeg-encoder = "0.7.1"
+notify = "9.0.0"
+rfd = "0.18.0"
+
+[dev-dependencies]
+tempfile.workspace = true

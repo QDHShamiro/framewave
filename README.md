@@ -11,7 +11,7 @@ framewave sheet clip.fw.json                                  # one PNG of the w
 framewave render clip.fw.json -o clip.mp4
 ```
 
-> Status: **v0.1**. The engine, CLI and MCP server are ready. The desktop app (Tauri + Svelte, with live preview and drag-and-drop timeline) comes in v0.2.
+> Status: **v0.2**. The engine, CLI, MCP server and the desktop app (live preview, drag-and-drop timeline) are ready.
 
 ## Why
 
@@ -38,6 +38,31 @@ framewave doctor     # checks ffmpeg, encoders, GPU, whisper, plugins
 ```
 
 Captions and text-based editing also need a whisper command. That can be [openai-whisper](https://github.com/openai/whisper) (`pip install openai-whisper`, then `whisper` is on `PATH`), or any command with the same flags (`<media> --model <m> --word_timestamps True --output_format json --output_dir <dir>`), set through `FRAMEWAVE_WHISPER`, e.g. a whisper.cpp wrapper script.
+
+## Desktop app
+
+The app plays the timeline with sound, and you edit it with the mouse: drag clips to move them, drag their edges to trim, <kbd>S</kbd> splits at the playhead. Video clips show thumbnails of their frames. The inspector edits a clip's look, sound, effects and transitions. The **AI edit** menu runs the smart edits (silence, captions, vertical, social). Drop a video on the window to start.
+
+The app uses the same tools as the CLI and the AI agents. So you can let Claude or Codex edit over MCP while the app is open, and every edit shows up live. Undo works for both.
+
+```sh
+cd app && npm ci && npm run build && cd ..
+cargo run --release -p framewave-app -- my.fw.json
+```
+
+For frontend hot reload, run `npm run dev` in `app/` and `cargo run -p framewave-app --no-default-features`.
+
+Linux needs the WebKitGTK libraries: `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libasound2-dev`.
+
+| Key | Action |
+|---|---|
+| <kbd>Space</kbd> | Play / pause |
+| <kbd>S</kbd> | Split at the playhead (the selected clips, or all clips under it) |
+| <kbd>Del</kbd> / <kbd>Shift</kbd>+<kbd>Del</kbd> | Delete / delete and close the gap |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> | Undo / redo |
+| <kbd>←</kbd> <kbd>→</kbd> (<kbd>Shift</kbd>) | One frame (one second) |
+| <kbd>Ctrl</kbd>+wheel, <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> | Zoom the timeline, <kbd>0</kbd> fits |
+| <kbd>Ctrl</kbd>+<kbd>O</kbd> / <kbd>I</kbd> / <kbd>E</kbd> | Open / add media / export |
 
 ## Use it from an AI agent (MCP)
 
@@ -101,7 +126,9 @@ See [docs/plugins.md](docs/plugins.md).
 | `fw-plugins` | Plugin loading and shader checks (naga) |
 | `fw-render` | GPU compositor, text, export |
 | `fw-ai` | Silence, beats, transcript, captions, reframe, looks |
-| `framewave` | CLI and MCP server |
+| `framewave` | CLI and MCP server (also a library: the tool table) |
+| `framewave-app` | Desktop app (Tauri 2): preview frame server, audio clock, file watcher |
+| `app/` | Desktop app UI (Svelte 5 + Vite) |
 
 ## License
 

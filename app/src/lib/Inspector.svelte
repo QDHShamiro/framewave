@@ -1,0 +1,286 @@
+<script lang="ts">
+  import { app, run, selectedClip } from "./state.svelte";
+  import { clipKind, clipLabel, num } from "./types";
+
+  const sel = $derived(selectedClip());
+  const effects = $derived(app.plugins.filter((p) => p.kind === "effect"));
+  const transitions = $derived(app.plugins.filter((p) => p.kind === "transition"));
+  let addFx = $state("");
+  let addTr = $state("");
+
+  /** One `set` edit: a single undo step, run when an input is committed. */
+  function set(path: string, value: unknown) {
+    if (sel) void run("set", { clip: sel.clip.id, path, value });
+  }
+  function numIn(path: string) {
+    return (e: Event) => {
+      const v = parseFloat((e.currentTarget as HTMLInputElement).value);
+      if (Number.isFinite(v)) set(path, v);
+    };
+  }
+  function paramSpec(plugin: string, id: string) {
+    return app.plugins.find((p) => p.id === plugin)?.params?.find((q) => q.id === id);
+  }
+  function paramIds(plugin: string, given: Record<string, unknown> | undefined): string[] {
+    const spec = app.plugins.find((p) => p.id === plugin)?.params?.map((p) => p.id) ?? [];
+    return [...new Set([...spec, ...Object.keys(given ?? {})])];
+  }
+  async function addEffect() {
+    if (!sel || !addFx) return;
+    await run("effect", { clip: sel.clip.id, plugin: addFx, params: [] });
+    addFx = "";
+  }
+  async function removeEffect(index: number) {
+    if (sel) await run("apply", { ops: [{ op: "remove_effect", clip: sel.clip.id, index }] });
+  }
+  async function setTransition() {
+    if (!sel || !addTr) return;
+    await run("transition", { clip: sel.clip.id, plugin: addTr, duration: 0.5, params: [] });
+    addTr = "";
+  }
+  async function removeTransition() {
+    if (sel) await run("apply", { ops: [{ op: "remove_transition", clip: sel.clip.id }] });
+  }
+  async function setSettings(field: "width" | "height" | "fps", e: Event) {
+    const v = parseFloat((e.currentTarget as HTMLInputElement).value);
+    if (Number.isFinite(v) && v > 0) await run("apply", { ops: [{ op: "set_settings", [field]: v }] });
+  }
+</script>
+
+<aside class="inspector">
+  {#if sel}
+    {@const c = sel.clip}
+    <header>
+      <span class="kind {clipKind(c)}">{clipKind(c)}</span>
+      <h2 title={clipLabel(c)}>{clipLabel(c)}</h2>
+      <span class="id">{c.id} · {sel.track.id}</span>
+    </header>
+
+    <div class="group">
+      <label>Name <input value={c.name ?? ""} placeholder={clipLabel(c)} onchange={(e) => set("name", e.currentTarget.value || null)} /></label>
+      <div class="grid3">
+        <label>Start <input type="number" step="0.01" value={c.start.toFixed(3)} onchange={numIn("start")} /></label>
+        <label>Length <input type="number" step="0.01" min="0.01" value={c.duration.toFixed(3)} onchange={numIn("duration")} /></label>
+        <label>In <input type="number" step="0.01" min="0" value={(c.in ?? 0).toFixed(3)} onchange={numIn("in")} /></label>
+      </div>
+      {#if c.text}
+        <label>Text <textarea rows="2" value={c.text.content} onchange={(e) => set("text.content", e.currentTarget.value)}></textarea></label>
+      {/if}
+      {#if c.src}<p class="src" title={c.src}>{c.src}</p>{/if}
+    </div>
+
+    <div class="group">
+      <h3>Picture</h3>
+      <label class="slider">Opacity <input type="range" min="0" max="1" step="0.01" value={num(c.transform?.opacity, 1)} onchange={numIn("transform.opacity")} /><span>{Math.round(num(c.transform?.opacity, 1) * 100)}%</span></label>
+      <label class="slider">Scale <input type="range" min="0.1" max="3" step="0.01" value={num(c.transform?.scale, 1)} onchange={numIn("transform.scale")} /><span>{num(c.transform?.scale, 1).toFixed(2)}</span></label>
+      <label class="slider">Speed <input type="range" min="0.1" max="4" step="0.05" value={num(c.speed, 1)} onchange={numIn("speed")} /><span>{num(c.speed, 1).toFixed(2)}×</span></label>
+      <label>Fit
+        <select value={c.transform?.fit ?? "contain"} onchange={(e) => set("transform.fit", e.currentTarget.value)}>
+          <option value="contain">Contain</option>
+          <option value="cover">Cover</option>
+          <option value="stretch">Stretch</option>
+          <option value="none">Original size</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="group">
+      <h3>Sound</h3>
+      <label class="slider">Volume <input type="range" min="0" max="2" step="0.01" value={num(c.volume, 1)} onchange={numIn("volume")} /><span>{Math.round(num(c.volume, 1) * 100)}%</span></label>
+      <label class="check"><input type="checkbox" checked={!!c.muted} onchange={(e) => set("muted", e.currentTarget.checked)} /> Muted</label>
+    </div>
+
+    <div class="group">
+      <h3>Effects</h3>
+      {#each c.effects ?? [] as fx, i (i)}
+        <div class="fx">
+          <div class="fxhead">
+            <strong>{fx.plugin}</strong>
+            <label class="check"><input type="checkbox" checked={!fx.disabled} onchange={(e) => set(`effects.${i}.disabled`, !e.currentTarget.checked)} /> on</label>
+            <button class="ghost" onclick={() => removeEffect(i)} aria-label="Remove effect">✕</button>
+          </div>
+          {#each paramIds(fx.plugin, fx.params) as id (id)}
+            {@const spec = paramSpec(fx.plugin, id)}
+            {@const v = num(fx.params?.[id], spec?.default ?? 0)}
+            <label class="slider">{spec?.label || id}
+              <input type="range" min={spec?.min ?? 0} max={spec?.max ?? Math.max(1, v * 2)} step="0.01" value={v} onchange={numIn(`effects.${i}.params.${id}`)} />
+              <span>{v.toFixed(2)}</span>
+            </label>
+          {/each}
+        </div>
+      {/each}
+      <div class="add">
+        <select bind:value={addFx}>
+          <option value="">Add effect…</option>
+          {#each effects as p (p.id)}<option value={p.id}>{p.name || p.id}</option>{/each}
+        </select>
+        <button onclick={addEffect} disabled={!addFx}>Add</button>
+      </div>
+    </div>
+
+    <div class="group">
+      <h3>Transition in</h3>
+      {#if c.transition}
+        <div class="fxhead">
+          <strong>{c.transition.plugin}</strong>
+          <input class="short" type="number" step="0.05" min="0.05" value={c.transition.duration} onchange={numIn("transition.duration")} /> s
+          <button class="ghost" onclick={removeTransition} aria-label="Remove transition">✕</button>
+        </div>
+      {/if}
+      <div class="add">
+        <select bind:value={addTr}>
+          <option value="">{c.transition ? "Change…" : "Add transition…"}</option>
+          {#each transitions as p (p.id)}<option value={p.id}>{p.name || p.id}</option>{/each}
+        </select>
+        <button onclick={setTransition} disabled={!addTr}>Set</button>
+      </div>
+    </div>
+  {:else if app.view}
+    {@const s = app.view.project.settings}
+    <header><h2>{app.view.name}</h2><span class="id">{app.view.path}</span></header>
+    <div class="group">
+      <h3>Canvas</h3>
+      <div class="grid3">
+        <label>Width <input type="number" value={s.width} onchange={(e) => setSettings("width", e)} /></label>
+        <label>Height <input type="number" value={s.height} onchange={(e) => setSettings("height", e)} /></label>
+        <label>FPS <input type="number" value={s.fps} onchange={(e) => setSettings("fps", e)} /></label>
+      </div>
+      <p class="hint">
+        {app.view.project.tracks.length} tracks · {app.view.project.tracks.reduce((n, t) => n + t.clips.length, 0)} clips ·
+        {app.view.duration.toFixed(2)} s
+      </p>
+    </div>
+    {#if app.view.issues.length}
+      <div class="group">
+        <h3>Issues</h3>
+        {#each app.view.issues as is, i (i)}<p class="issue {is.level}">{is.message}</p>{/each}
+      </div>
+    {/if}
+    <div class="group">
+      <h3>Tips</h3>
+      <p class="hint">Click a clip to edit it. Drag clips to move them, drag their edges to trim. <kbd>S</kbd> splits at the playhead.</p>
+      <p class="hint">AI agents can edit this project at the same time (<code>framewave mcp</code>); their changes show up here live.</p>
+    </div>
+  {/if}
+</aside>
+
+<style>
+  .inspector {
+    border-left: 1px solid var(--line);
+    background: var(--bg);
+    overflow-y: auto;
+    padding: 14px 14px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+  }
+  header {
+    display: grid;
+    gap: 3px;
+  }
+  h2 {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  h3 {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-dim);
+    font-weight: 600;
+  }
+  .id,
+  .src,
+  .hint {
+    font-size: 12px;
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
+  }
+  .kind {
+    justify-self: start;
+    font: 600 11px var(--mono);
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--clip-video);
+  }
+  .kind.text {
+    background: var(--clip-text);
+  }
+  .kind.color {
+    background: var(--clip-color);
+  }
+  .kind.adjust {
+    background: var(--clip-adjust);
+  }
+  .group {
+    display: grid;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  label {
+    display: grid;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .grid3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .slider {
+    grid-template-columns: 70px 1fr 44px;
+    align-items: center;
+  }
+  .slider span {
+    font: 11px var(--mono);
+    text-align: right;
+    color: var(--text);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .fx {
+    display: grid;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-raised);
+  }
+  .fxhead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .fxhead strong {
+    flex: 1;
+  }
+  .add {
+    display: flex;
+    gap: 6px;
+  }
+  .add select {
+    flex: 1;
+  }
+  .short {
+    width: 64px;
+  }
+  .issue {
+    font-size: 12px;
+  }
+  .issue.error {
+    color: var(--danger);
+  }
+  .issue.warning {
+    color: var(--warn);
+  }
+</style>
