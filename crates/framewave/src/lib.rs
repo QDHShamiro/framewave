@@ -1,0 +1,10 @@
+//! Framewave's command layer: every edit tool, shared by the CLI, the MCP
+//! server and the desktop app, so people and AI agents edit the same way.
+
+pub mod ai;
+pub mod edit;
+pub mod mcp;
+pub mod media;
+pub mod meta;
+pub mod store;
+pub mod tools;

@@ -1,15 +1,8 @@
 //! `framewave`: edit videos from the command line or let an AI agent do it
 //! (MCP server). Projects are plain JSON files (`*.fw.json`).
 
-mod ai;
-mod edit;
-mod mcp;
-mod media;
-mod meta;
-mod store;
-mod tools;
-
 use clap::{Parser, Subcommand};
+use framewave::{mcp, tools};
 use serde_json::Value;
 
 #[derive(Parser)]

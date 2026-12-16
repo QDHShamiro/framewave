@@ -37,5 +37,9 @@ Rules that save time:
   - A new tool is one `Args` struct and one function. Derive `clap::Args`, `Deserialize` and `JsonSchema` on the struct. Its doc comment becomes the help text and the MCP description, so write it for an agent.
   - Add the tool with one line in the table.
 - Edits go through `fw_core::Op` and `Editor`. Never change a `Project` by hand inside a tool. Use `Doc::edit` / `Doc::with` / `Doc::cut` so undo and the transcript sync keep working.
+- The desktop app (`crates/framewave-app` + `app/`) never edits a project itself either. It calls `framewave::tools::call` through its `tool` command, the same as an MCP client.
+  - Preview frames come from the `fwframe://` protocol (`engine.rs`, one GPU thread, only the newest request is rendered).
+  - The play clock is the number of samples the sound card has played (`audio.rs`).
+  - Build the frontend before cargo (`cd app && npm ci && npm run build`), because Tauri embeds `app/dist`.
 - Checks before a PR: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
   - Tests that need FFmpeg or a GPU skip themselves when they are missing.

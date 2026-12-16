@@ -9,6 +9,9 @@ readme = "../../README.md"
 keywords = ["video", "editor", "ffmpeg", "wgpu", "mcp"]
 categories = ["multimedia::video", "command-line-utilities"]
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "framewave"
 path = "src/main.rs"
