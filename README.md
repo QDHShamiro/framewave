@@ -71,6 +71,16 @@ claude mcp add framewave -- framewave mcp          # Claude Code
 codex mcp add framewave -- framewave mcp           # Codex
 ```
 
+Every tool tells the client whether it only reads, and none of them go online. Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
+
+```toml
+# ~/.codex/config.toml
+[mcp_servers.framewave]
+command = "framewave"
+args = ["mcp"]
+default_tools_approval_mode = "approve"
+```
+
 Or put this in any MCP client config:
 
 ```json

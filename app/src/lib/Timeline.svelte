@@ -2,6 +2,7 @@
   import { app, duration, fps, run, seek } from "./state.svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { clipKind, clipLabel, num, type Clip, type Track } from "./types";
+  import { wave } from "./wave";
 
   const HEAD = 72; // track header width
   const RULER = 26;
@@ -303,6 +304,8 @@
               <div class="strip">
                 {#each thumbs(clip) as th, i (i)}<img src={th.url} alt="" loading="lazy" draggable="false" style:width="{th.w}px" onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")} />{/each}
               </div>
+            {:else if clip.src}
+              <canvas class="wave" use:wave={{ src: clip.src, from: clip.in ?? 0, speed: num(clip.speed, 1), duration: clip.duration, pps: app.pps, color: "rgb(255 255 255 / 0.45)" }}></canvas>
             {/if}
             {#if clip.transition}<div class="trans" style:width="{(clip.transition.duration / 2) * app.pps}px"></div>{/if}
             <span class="name">{clipLabel(clip)}</span>
@@ -457,6 +460,14 @@
     display: flex;
     overflow: hidden;
     opacity: 0.55;
+    pointer-events: none;
+  }
+  .wave {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
   }
   .strip img {

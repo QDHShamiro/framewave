@@ -102,7 +102,40 @@ fn definition<T: JsonSchema>(name: &str) -> Value {
         }
         o.entry("properties").or_insert_with(|| json!({}));
     }
-    json!({ "name": name, "description": description, "inputSchema": schema })
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": schema,
+        "annotations": annotations(name),
+    })
+}
+
+/// Tools that only look: they never change a project or write a file.
+pub const READ_ONLY: &[&str] = &[
+    "info",
+    "validate",
+    "probe",
+    "frame",
+    "sheet",
+    "transcript",
+    "beats",
+    "plugins",
+    "plugin-check",
+    "schema",
+    "doctor",
+];
+
+/// MCP hints so clients can decide what needs a confirmation. Project edits
+/// are not destructive: every one of them can be undone. `render` may replace
+/// an existing output file. Nothing reaches the network.
+fn annotations(name: &str) -> Value {
+    let read_only = READ_ONLY.contains(&name);
+    json!({
+        "readOnlyHint": read_only,
+        "destructiveHint": name == "render",
+        "idempotentHint": read_only,
+        "openWorldHint": false,
+    })
 }
 
 /// A list of edit ops. On the command line: JSON text, `@file.json` or `-`

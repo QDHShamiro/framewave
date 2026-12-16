@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' fwframe: http://fwframe.localhost fwthumb: http://fwthumb.localhost blob: data:; connect-src 'self' ipc: http://ipc.localhost fwframe: http://fwframe.localhost; style-src 'self' 'unsafe-inline'"
+      "csp": "default-src 'self'; img-src 'self' fwframe: http://fwframe.localhost fwthumb: http://fwthumb.localhost blob: data:; connect-src 'self' ipc: http://ipc.localhost fwframe: http://fwframe.localhost fwwave: http://fwwave.localhost; style-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

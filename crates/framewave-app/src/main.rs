@@ -8,6 +8,7 @@
 mod audio;
 mod engine;
 mod thumbs;
+mod waves;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -23,6 +24,7 @@ struct App {
     engine: engine::Engine,
     player: audio::Player,
     thumbs: thumbs::Thumbs,
+    waves: waves::Waves,
     watcher: Mutex<Option<notify::RecommendedWatcher>>,
 }
 
@@ -286,6 +288,45 @@ fn frame_protocol(
     );
 }
 
+/// `fwwave://localhost/wave?src=music.mp3` → the loudness peaks of a source
+/// file, one byte per 1/100 s.
+fn wave_protocol(
+    app: &AppHandle,
+    req: tauri::http::Request<Vec<u8>>,
+    responder: tauri::UriSchemeResponder,
+) {
+    let state = app.state::<App>();
+    let (Some(src), Ok(project)) = (query(&req, "src"), state.path()) else {
+        return respond(
+            responder,
+            StatusCode::BAD_REQUEST,
+            "text/plain",
+            b"src missing".to_vec(),
+            "no-store",
+        );
+    };
+    let path = fw_media::audio::resolve(&framewave::store::base_of(&project), &src);
+    state.waves.get(
+        path,
+        Box::new(move |res| match res {
+            Ok(peaks) => respond(
+                responder,
+                StatusCode::OK,
+                "application/octet-stream",
+                peaks.to_vec(),
+                "max-age=3600",
+            ),
+            Err(e) => respond(
+                responder,
+                StatusCode::NOT_FOUND,
+                "text/plain",
+                err(e).into_bytes(),
+                "no-store",
+            ),
+        }),
+    );
+}
+
 /// `fwthumb://localhost/thumb?src=b1.mp4&t=2&h=46` → small JPEG of a source
 /// file (relative paths are relative to the open project).
 fn thumb_protocol(
@@ -342,6 +383,7 @@ fn main() {
             engine: engine::Engine::start(),
             player: audio::Player::start(),
             thumbs: thumbs::Thumbs::start(),
+            waves: waves::Waves::default(),
             watcher: Mutex::new(None),
         })
         .register_asynchronous_uri_scheme_protocol("fwframe", |ctx, req, responder| {
@@ -349,6 +391,9 @@ fn main() {
         })
         .register_asynchronous_uri_scheme_protocol("fwthumb", |ctx, req, responder| {
             thumb_protocol(ctx.app_handle(), req, responder)
+        })
+        .register_asynchronous_uri_scheme_protocol("fwwave", |ctx, req, responder| {
+            wave_protocol(ctx.app_handle(), req, responder)
         })
         .invoke_handler(tauri::generate_handler![
             open,
