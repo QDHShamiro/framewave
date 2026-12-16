@@ -68,16 +68,32 @@ pub fn decode_image(path: &Path, w: u32, h: u32, t: f64) -> Result<Frame> {
         cmd.args(["-ss", &proc::ts(t)]);
     }
     cmd.arg("-i").arg(path);
-    cmd.args(["-frames:v", "1", "-an", "-vf", &scale_filter(w, h, PixelFormat::Rgba, None)]);
+    cmd.args([
+        "-frames:v",
+        "1",
+        "-an",
+        "-vf",
+        &scale_filter(w, h, PixelFormat::Rgba, None),
+    ]);
     cmd.args(["-f", "rawvideo", "-"]);
     let out = cmd.output().context("cannot start ffmpeg")?;
     let len = frame_len(w, h, PixelFormat::Rgba);
     if out.stdout.len() < len {
-        bail!("cannot decode {}: {}", path.display(), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "cannot decode {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let mut data = out.stdout;
     data.truncate(len);
-    Ok(Frame { width: w, height: h, format: PixelFormat::Rgba, data, t })
+    Ok(Frame {
+        width: w,
+        height: h,
+        format: PixelFormat::Rgba,
+        data,
+        t,
+    })
 }
 
 struct Running {
@@ -148,9 +164,17 @@ impl VideoReader {
             cmd.args(["-ss", &proc::ts(t)]);
         }
         cmd.arg("-i").arg(&self.path);
-        cmd.args(["-an", "-sn", "-dn", "-vf", &scale_filter(w, h, PixelFormat::I420, Some(self.fps))]);
+        cmd.args([
+            "-an",
+            "-sn",
+            "-dn",
+            "-vf",
+            &scale_filter(w, h, PixelFormat::I420, Some(self.fps)),
+        ]);
         cmd.args(["-f", "rawvideo", "-"]);
-        let mut child = cmd.spawn().context("cannot start ffmpeg (is it installed?)")?;
+        let mut child = cmd
+            .spawn()
+            .context("cannot start ffmpeg (is it installed?)")?;
         let err = Some(proc::drain_stderr(child.stderr.take()));
         let mut out = child.stdout.take().context("no ffmpeg stdout")?;
         let (tx, rx) = bounded::<Frame>(3);
@@ -166,20 +190,35 @@ impl VideoReader {
                     if out.read_exact(&mut buf).is_err() {
                         break;
                     }
-                    let f = Frame { width: w, height: h, format: PixelFormat::I420, data: buf, t: t + k as f64 / fps };
+                    let f = Frame {
+                        width: w,
+                        height: h,
+                        format: PixelFormat::I420,
+                        data: buf,
+                        t: t + k as f64 / fps,
+                    };
                     k += 1;
                     if tx.send(f).is_err() {
                         break;
                     }
                 }
             })?;
-        self.run = Some(Running { child, rx, recycle, reader: Some(reader), err, received: 0 });
+        self.run = Some(Running {
+            child,
+            rx,
+            recycle,
+            reader: Some(reader),
+            err,
+            received: 0,
+        });
         self.next_t = t;
         Ok(())
     }
 
     fn recv(&mut self) -> Result<Option<Frame>> {
-        let Some(run) = self.run.as_mut() else { return Ok(None) };
+        let Some(run) = self.run.as_mut() else {
+            return Ok(None);
+        };
         match run.rx.recv() {
             Ok(f) => {
                 run.received += 1;
@@ -188,7 +227,11 @@ impl VideoReader {
             }
             Err(_) => {
                 let received = run.received;
-                let err = run.err.take().and_then(|e| e.join().ok()).unwrap_or_default();
+                let err = run
+                    .err
+                    .take()
+                    .and_then(|e| e.join().ok())
+                    .unwrap_or_default();
                 self.run = None;
                 self.eof = true;
                 if received == 0 && self.current.is_none() {
@@ -199,7 +242,11 @@ impl VideoReader {
                         self.start(t)?;
                         return self.recv();
                     }
-                    bail!("cannot decode {}: {}", self.path.display(), if err.is_empty() { "no frames" } else { &err });
+                    bail!(
+                        "cannot decode {}: {}",
+                        self.path.display(),
+                        if err.is_empty() { "no frames" } else { &err }
+                    );
                 }
                 Ok(None)
             }
@@ -227,7 +274,11 @@ impl VideoReader {
     /// The frame shown at source time `t` (holds the last frame after the end).
     pub fn frame_at(&mut self, t: f64) -> Result<&Frame> {
         let fd = 1.0 / self.fps;
-        let t = if self.duration > 0.0 { t.clamp(0.0, (self.duration - fd * 0.5).max(0.0)) } else { t.max(0.0) };
+        let t = if self.duration > 0.0 {
+            t.clamp(0.0, (self.duration - fd * 0.5).max(0.0))
+        } else {
+            t.max(0.0)
+        };
         let eps = fd * 0.01;
         let covers = |f: &Frame| f.t <= t + eps && t < f.t + fd - eps;
         if let Some(c) = &self.current

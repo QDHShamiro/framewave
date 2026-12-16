@@ -6,13 +6,36 @@ use std::process::Command;
 use fw_media::*;
 
 fn have_ffmpeg() -> bool {
-    Command::new(proc::ffmpeg_path()).arg("-version").output().is_ok_and(|o| o.status.success())
+    Command::new(proc::ffmpeg_path())
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 fn make_clip(out: &Path) {
     let ok = proc::ffmpeg()
-        .args(["-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2"])
-        .args(["-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x240:r=25:d=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=2",
+        ])
+        .args([
+            "-c:v",
+            "libx264",
+            "-g",
+            "10",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
         .arg(out)
         .status()
         .unwrap()
@@ -51,7 +74,10 @@ fn probe_decode_encode() {
     assert!(held < 2.0 && held > 1.9, "hold last frame, got {held}");
 
     let out = dir.path().join("out.mp4");
-    let opts = EncodeOptions { hardware: false, ..Default::default() };
+    let opts = EncodeOptions {
+        hardware: false,
+        ..Default::default()
+    };
     let mut enc = Encoder::spawn(&out, 160, 120, 25.0, &opts).unwrap();
     let mut r = VideoReader::new(&src, 160, 120, info.fps, info.duration);
     for k in 0..25 {
@@ -87,8 +113,14 @@ fn mixer_fades_and_speed() {
     m.render(&mut buf).unwrap();
     let peak = |a: &[f32]| a.iter().fold(0f32, |m, s| m.max(s.abs()));
     assert!(peak(&buf[..200]) < 0.01, "fade starts silent");
-    assert!(peak(&buf[2 * 30000..2 * 40000]) > 0.08, "audible after fade");
+    assert!(
+        peak(&buf[2 * 30000..2 * 40000]) > 0.08,
+        "audible after fade"
+    );
     let m4a = dir.path().join("a.m4a");
-    let out = Mixer::new(&p, dir.path()).unwrap().mixdown(&m4a, &|| false).unwrap();
+    let out = Mixer::new(&p, dir.path())
+        .unwrap()
+        .mixdown(&m4a, &|| false)
+        .unwrap();
     assert!(out.is_some() && probe(&m4a).unwrap().has_audio);
 }

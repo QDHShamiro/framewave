@@ -42,7 +42,12 @@ fn dead_zone() -> f64 {
 
 impl Default for ReframeOptions {
     fn default() -> Self {
-        ReframeOptions { width: width(), height: height(), samples_per_second: rate(), dead_zone: dead_zone() }
+        ReframeOptions {
+            width: width(),
+            height: height(),
+            samples_per_second: rate(),
+            dead_zone: dead_zone(),
+        }
     }
 }
 
@@ -56,7 +61,9 @@ fn columns(y: &[u8], prev: Option<&[u8]>, w: usize, h: usize) -> Vec<f64> {
             let i = r * w + c;
             let gx = (y[i + 1] as f64 - y[i - 1] as f64).abs();
             let gy = (y[i + w] as f64 - y[i - w] as f64).abs();
-            let m = prev.map(|p| (y[i] as f64 - p[i] as f64).abs()).unwrap_or(0.0);
+            let m = prev
+                .map(|p| (y[i] as f64 - p[i] as f64).abs())
+                .unwrap_or(0.0);
             *slot += 0.3 * (gx + gy) + 2.0 * m;
         }
     }
@@ -132,12 +139,18 @@ fn analyze_clip(base: &Path, c: &Clip, frac: f64, sps: f64) -> Result<Vec<(f64, 
 /// clip so its subject stays in frame.
 pub fn reframe(project: &Project, base: &Path, o: &ReframeOptions) -> Result<Vec<Op>> {
     let (cw, ch) = (o.width as f64, o.height as f64);
-    let mut ops =
-        vec![Op::SetSettings { width: Some(o.width), height: Some(o.height), fps: None, background: None }];
+    let mut ops = vec![Op::SetSettings {
+        width: Some(o.width),
+        height: Some(o.height),
+        fps: None,
+        background: None,
+    }];
     for t in project.tracks.iter().filter(|t| t.kind == TrackKind::Video) {
         for c in t.clips.iter().filter(|c| c.kind() == ClipKind::Media) {
             let Some(src) = &c.src else { continue };
-            let Ok(info) = fw_media::probe(&fw_media::resolve(base, src)) else { continue };
+            let Ok(info) = fw_media::probe(&fw_media::resolve(base, src)) else {
+                continue;
+            };
             if !info.has_video {
                 continue;
             }
@@ -145,12 +158,17 @@ pub fn reframe(project: &Project, base: &Path, o: &ReframeOptions) -> Result<Vec
             let k = (cw / sw).max(ch / sh);
             let disp_w = sw * k;
             let frac = (cw / disp_w).min(1.0);
-            ops.push(Op::Set { clip: c.id.clone(), path: "transform.fit".into(), value: serde_json::json!(Fit::Cover) });
+            ops.push(Op::Set {
+                clip: c.id.clone(),
+                path: "transform.fit".into(),
+                value: serde_json::json!(Fit::Cover),
+            });
             if frac > 0.98 {
                 continue;
             }
             let raw = analyze_clip(base, c, frac, o.samples_per_second)?;
-            let centers: Vec<f64> = smooth_path(&raw.iter().map(|p| p.1).collect::<Vec<_>>(), o.dead_zone);
+            let centers: Vec<f64> =
+                smooth_path(&raw.iter().map(|p| p.1).collect::<Vec<_>>(), o.dead_zone);
             let limit = (disp_w - cw) / 2.0;
             let to_x = |cx: f64| ((0.5 - cx) * disp_w).clamp(-limit, limit).round();
             let mut keys: Vec<Key> = Vec::new();
@@ -160,9 +178,17 @@ pub fn reframe(project: &Project, base: &Path, o: &ReframeOptions) -> Result<Vec
                     // Hold, then glide to the new spot in 0.5 s.
                     if let Some(last) = keys.last().cloned() {
                         let glide = (t - 0.5).max(last.t + 0.01);
-                        keys.push(Key { t: crate::round(glide), v: last.v, ease: Ease::InOut });
+                        keys.push(Key {
+                            t: crate::round(glide),
+                            v: last.v,
+                            ease: Ease::InOut,
+                        });
                     }
-                    keys.push(Key { t: crate::round(*t), v: x, ease: Ease::Linear });
+                    keys.push(Key {
+                        t: crate::round(*t),
+                        v: x,
+                        ease: Ease::Linear,
+                    });
                 }
             }
             let value = match keys.as_slice() {
@@ -170,7 +196,11 @@ pub fn reframe(project: &Project, base: &Path, o: &ReframeOptions) -> Result<Vec
                 [one] => Anim::Const(one.v),
                 _ => Anim::Keys(keys),
             };
-            ops.push(Op::Set { clip: c.id.clone(), path: "transform.x".into(), value: serde_json::to_value(value)? });
+            ops.push(Op::Set {
+                clip: c.id.clone(),
+                path: "transform.x".into(),
+                value: serde_json::to_value(value)?,
+            });
         }
     }
     Ok(ops)

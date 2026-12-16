@@ -36,7 +36,9 @@ pub struct MediaInfo {
 const IMAGE_EXT: &[&str] = &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"];
 
 pub fn is_image_path(p: &Path) -> bool {
-    p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| IMAGE_EXT.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 type Cache = Mutex<HashMap<PathBuf, (SystemTime, u64, MediaInfo)>>;
@@ -48,7 +50,8 @@ fn cache() -> &'static Cache {
 
 /// Reads stream info with ffprobe. Cached per file (path + mtime + size).
 pub fn probe(path: &Path) -> Result<MediaInfo> {
-    let meta = std::fs::metadata(path).with_context(|| format!("media file not found: {}", path.display()))?;
+    let meta = std::fs::metadata(path)
+        .with_context(|| format!("media file not found: {}", path.display()))?;
     let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     let key = path.to_path_buf();
     if let Some((m, s, info)) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key)
@@ -63,11 +66,18 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         .output()
         .context("ffprobe is not installed or not on PATH (set FRAMEWAVE_FFMPEG)")?;
     if !out.status.success() {
-        bail!("ffprobe cannot read {}: {}", path.display(), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "ffprobe cannot read {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
     let info = parse(path, &v, meta.len())?;
-    cache().lock().unwrap_or_else(|e| e.into_inner()).insert(key, (mtime, meta.len(), info.clone()));
+    cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, (mtime, meta.len(), info.clone()));
     Ok(info)
 }
 
@@ -87,9 +97,9 @@ fn rate(s: &str) -> Option<f64> {
 
 pub fn parse(path: &Path, v: &serde_json::Value, size: u64) -> Result<MediaInfo> {
     let streams = v["streams"].as_array().cloned().unwrap_or_default();
-    let video = streams
-        .iter()
-        .find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"].as_i64() != Some(1));
+    let video = streams.iter().find(|s| {
+        s["codec_type"] == "video" && s["disposition"]["attached_pic"].as_i64() != Some(1)
+    });
     let audio = streams.iter().find(|s| s["codec_type"] == "audio");
     if video.is_none() && audio.is_none() {
         bail!("{} has no video or audio stream", path.display());
@@ -162,7 +172,9 @@ fn rotation(s: &serde_json::Value) -> i64 {
             }
         }
     }
-    num(&s["tags"]["rotate"]).map(|r| (r.round() as i64).rem_euclid(360)).unwrap_or(0)
+    num(&s["tags"]["rotate"])
+        .map(|r| (r.round() as i64).rem_euclid(360))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

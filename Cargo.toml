@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fw-core", "crates/fw-plugins", "crates/fw-media", "crates/fw-render", "crates/fw-ai"]
+members = ["crates/fw-core", "crates/fw-plugins", "crates/fw-media", "crates/fw-render", "crates/fw-ai", "crates/framewave"]
 
 [workspace.package]
 version = "0.1.0"

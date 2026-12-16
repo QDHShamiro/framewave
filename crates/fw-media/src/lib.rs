@@ -16,15 +16,23 @@ pub use probe::{MediaInfo, is_image_path, probe};
 
 /// Short report of what this PC's ffmpeg can do (for `framewave doctor`).
 pub fn doctor() -> serde_json::Value {
-    let version = proc::ffmpeg()
-        .arg("-version")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("").to_string());
-    let hw: Vec<&str> = ["h264_nvenc", "hevc_nvenc", "av1_nvenc", "h264_qsv", "h264_amf"]
-        .into_iter()
-        .filter(|e| encoder_works(e))
-        .collect();
+    let version = proc::ffmpeg().arg("-version").output().ok().map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string()
+    });
+    let hw: Vec<&str> = [
+        "h264_nvenc",
+        "hevc_nvenc",
+        "av1_nvenc",
+        "h264_qsv",
+        "h264_amf",
+    ]
+    .into_iter()
+    .filter(|e| encoder_works(e))
+    .collect();
     serde_json::json!({
         "ffmpeg": version,
         "hardware_encoders": hw,

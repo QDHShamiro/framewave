@@ -8,12 +8,30 @@ use std::sync::Arc;
 use fw_core::{Align, TextStyle, parse_color};
 
 const BUNDLED: &[(&str, &[u8])] = &[
-    ("anton", include_bytes!("../../../assets/fonts/Anton-Regular.ttf")),
-    ("archivoblack", include_bytes!("../../../assets/fonts/ArchivoBlack-Regular.ttf")),
-    ("bebasneue", include_bytes!("../../../assets/fonts/BebasNeue-Regular.ttf")),
-    ("poppins", include_bytes!("../../../assets/fonts/Poppins-Bold.ttf")),
-    ("poppinsbold", include_bytes!("../../../assets/fonts/Poppins-Bold.ttf")),
-    ("poppinsregular", include_bytes!("../../../assets/fonts/Poppins-Regular.ttf")),
+    (
+        "anton",
+        include_bytes!("../../../assets/fonts/Anton-Regular.ttf"),
+    ),
+    (
+        "archivoblack",
+        include_bytes!("../../../assets/fonts/ArchivoBlack-Regular.ttf"),
+    ),
+    (
+        "bebasneue",
+        include_bytes!("../../../assets/fonts/BebasNeue-Regular.ttf"),
+    ),
+    (
+        "poppins",
+        include_bytes!("../../../assets/fonts/Poppins-Bold.ttf"),
+    ),
+    (
+        "poppinsbold",
+        include_bytes!("../../../assets/fonts/Poppins-Bold.ttf"),
+    ),
+    (
+        "poppinsregular",
+        include_bytes!("../../../assets/fonts/Poppins-Regular.ttf"),
+    ),
 ];
 
 pub fn bundled_fonts() -> Vec<&'static str> {
@@ -26,7 +44,10 @@ pub struct Fonts {
 }
 
 fn key(name: &str) -> String {
-    name.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase()
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
 }
 
 impl Fonts {
@@ -37,21 +58,33 @@ impl Fonts {
             return (f.clone(), true);
         }
         let k = key(name);
-        let bytes: Option<Vec<u8>> = BUNDLED.iter().find(|(n, _)| *n == k).map(|(_, b)| b.to_vec()).or_else(|| {
-            let p = Path::new(name);
-            let mut tries = vec![if p.is_absolute() { p.to_path_buf() } else { base.join(p) }];
-            for dir in system_font_dirs() {
-                for ext in ["", ".ttf", ".otf", ".TTF"] {
-                    tries.push(dir.join(format!("{name}{ext}")));
+        let bytes: Option<Vec<u8>> = BUNDLED
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map(|(_, b)| b.to_vec())
+            .or_else(|| {
+                let p = Path::new(name);
+                let mut tries = vec![if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    base.join(p)
+                }];
+                for dir in system_font_dirs() {
+                    for ext in ["", ".ttf", ".otf", ".TTF"] {
+                        tries.push(dir.join(format!("{name}{ext}")));
+                    }
                 }
-            }
-            tries.iter().filter(|t| t.is_file()).find_map(|t| std::fs::read(t).ok())
-        });
+                tries
+                    .iter()
+                    .filter(|t| t.is_file())
+                    .find_map(|t| std::fs::read(t).ok())
+            });
         let found = bytes.is_some();
         let font = bytes
             .and_then(|b| fontdue::Font::from_bytes(b, fontdue::FontSettings::default()).ok())
             .unwrap_or_else(|| {
-                fontdue::Font::from_bytes(BUNDLED[0].1, fontdue::FontSettings::default()).unwrap_or_else(|e| panic!("bundled font broken: {e}"))
+                fontdue::Font::from_bytes(BUNDLED[0].1, fontdue::FontSettings::default())
+                    .unwrap_or_else(|e| panic!("bundled font broken: {e}"))
             });
         let font = Arc::new(font);
         self.cache.insert(name.to_string(), font.clone());
@@ -97,7 +130,11 @@ fn wrap(font: &fontdue::Font, text: &str, px: f32, max_w: f32) -> Vec<String> {
     for para in text.split('\n') {
         let mut line = String::new();
         for word in para.split_whitespace() {
-            let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
             if !line.is_empty() && measure(font, &candidate, px) > max_w {
                 lines.push(std::mem::take(&mut line));
                 line = word.to_string();
@@ -123,7 +160,8 @@ fn edt(grid: &mut [f64], w: usize, h: usize) {
             let mut s;
             loop {
                 let p = v[k];
-                s = ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64));
+                s = ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64))
+                    / (2.0 * (q as f64 - p as f64));
                 if s <= z[k] {
                     k -= 1;
                 } else {
@@ -145,7 +183,12 @@ fn edt(grid: &mut [f64], w: usize, h: usize) {
         }
     }
     let n = w.max(h);
-    let (mut f, mut d, mut v, mut z) = (vec![0f64; n], vec![0f64; n], vec![0usize; n], vec![0f64; n + 1]);
+    let (mut f, mut d, mut v, mut z) = (
+        vec![0f64; n],
+        vec![0f64; n],
+        vec![0usize; n],
+        vec![0f64; n + 1],
+    );
     for x in 0..w {
         for y in 0..h {
             f[y] = grid[y * w + x];
@@ -164,15 +207,35 @@ fn edt(grid: &mut [f64], w: usize, h: usize) {
 
 /// Renders `style` at `scale` (canvas pixels per style pixel). `max_w` is
 /// the wrap width in output pixels. `extra_pad` leaves room for effects.
-pub fn rasterize(style: &TextStyle, font: &fontdue::Font, scale: f32, max_w: f32, extra_pad: f32) -> TextImage {
+pub fn rasterize(
+    style: &TextStyle,
+    font: &fontdue::Font,
+    scale: f32,
+    max_w: f32,
+    extra_pad: f32,
+) -> TextImage {
     let px = (style.size as f32 * scale).max(1.0);
-    let content = if style.uppercase { style.content.to_uppercase() } else { style.content.clone() };
+    let content = if style.uppercase {
+        style.content.to_uppercase()
+    } else {
+        style.content.clone()
+    };
     let lines = wrap(font, &content, px, max_w.max(px));
     let lm = font.horizontal_line_metrics(px);
-    let (ascent, line_h) = lm.map(|m| (m.ascent, m.new_line_size)).unwrap_or((px * 0.8, px * 1.2));
+    let (ascent, line_h) = lm
+        .map(|m| (m.ascent, m.new_line_size))
+        .unwrap_or((px * 0.8, px * 1.2));
     let line_h = line_h.max(px * 0.9);
-    let outline = if style.outline.is_some() { (style.outline_width as f32 * scale).max(0.0) } else { 0.0 };
-    let bg_pad = if style.background.is_some() { px * 0.28 } else { 0.0 };
+    let outline = if style.outline.is_some() {
+        (style.outline_width as f32 * scale).max(0.0)
+    } else {
+        0.0
+    };
+    let bg_pad = if style.background.is_some() {
+        px * 0.28
+    } else {
+        0.0
+    };
     let pad = (outline + bg_pad + extra_pad + 2.0).ceil();
     let widths: Vec<f32> = lines.iter().map(|l| measure(font, l, px)).collect();
     let text_w = widths.iter().cloned().fold(0.0, f32::max).ceil();
@@ -216,8 +279,14 @@ pub fn rasterize(style: &TextStyle, font: &fontdue::Font, scale: f32, max_w: f32
 
     let fill = parse_color(&style.color).unwrap_or([1.0; 4]);
     let mut rgba = vec![0f32; w * h * 4];
-    if let (Some(oc), true) = (style.outline.as_deref().and_then(parse_color), outline > 0.0) {
-        let mut dist: Vec<f64> = mask.iter().map(|&a| if a >= 0.5 { 0.0 } else { 1e10 }).collect();
+    if let (Some(oc), true) = (
+        style.outline.as_deref().and_then(parse_color),
+        outline > 0.0,
+    ) {
+        let mut dist: Vec<f64> = mask
+            .iter()
+            .map(|&a| if a >= 0.5 { 0.0 } else { 1e10 })
+            .collect();
         edt(&mut dist, w, h);
         for i in 0..w * h {
             let d = dist[i].sqrt() as f32;
@@ -263,7 +332,10 @@ pub fn rasterize(style: &TextStyle, font: &fontdue::Font, scale: f32, max_w: f32
     TextImage {
         width: w as u32,
         height: h as u32,
-        rgba: rgba.iter().map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8).collect(),
+        rgba: rgba
+            .iter()
+            .map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+            .collect(),
     }
 }
 
@@ -290,7 +362,10 @@ mod tests {
     fn wraps_long_text() {
         let mut fonts = Fonts::default();
         let (font, _) = fonts.get("Poppins", Path::new("."));
-        let s = TextStyle { size: 60.0, ..TextStyle::new("one two three four five six seven") };
+        let s = TextStyle {
+            size: 60.0,
+            ..TextStyle::new("one two three four five six seven")
+        };
         let img = rasterize(&s, &font, 1.0, 300.0, 0.0);
         assert!(img.width <= 300 + 10);
         assert!(img.height > 60 * 2);

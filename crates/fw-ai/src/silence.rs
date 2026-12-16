@@ -26,7 +26,11 @@ fn pad() -> f64 {
 
 impl Default for SilenceOptions {
     fn default() -> Self {
-        SilenceOptions { threshold_db: None, min_silence: min_silence(), pad: pad() }
+        SilenceOptions {
+            threshold_db: None,
+            min_silence: min_silence(),
+            pad: pad(),
+        }
     }
 }
 
@@ -80,7 +84,9 @@ pub fn detect(samples: &[f32], rate: u32, o: &SilenceOptions) -> SilenceReport {
             i += 1;
             continue;
         }
-        let j = (i..db.len()).find(|&k| db[k] >= threshold).unwrap_or(db.len());
+        let j = (i..db.len())
+            .find(|&k| db[k] >= threshold)
+            .unwrap_or(db.len());
         let (a, b) = (i as f64 * WIN, (j as f64 * WIN).min(total));
         if b - a >= o.min_silence {
             let from = if i == 0 { 0.0 } else { a + o.pad };
@@ -92,7 +98,11 @@ pub fn detect(samples: &[f32], rate: u32, o: &SilenceOptions) -> SilenceReport {
         i = j;
     }
     let removed = ranges.iter().map(|(a, b)| b - a).sum();
-    SilenceReport { threshold_db: (threshold * 10.0).round() / 10.0, ranges, removed }
+    SilenceReport {
+        threshold_db: (threshold * 10.0).round() / 10.0,
+        ranges,
+        removed,
+    }
 }
 
 #[cfg(test)]
@@ -120,7 +130,10 @@ mod tests {
         let r = detect(&speechy(16_000), 16_000, &SilenceOptions::default());
         assert_eq!(r.ranges.len(), 1, "{:?}", r);
         let (a, b) = r.ranges[0];
-        assert!((a - 1.12).abs() < 0.03 && (b - 1.88).abs() < 0.03, "{a} {b}");
+        assert!(
+            (a - 1.12).abs() < 0.03 && (b - 1.88).abs() < 0.03,
+            "{a} {b}"
+        );
         assert!(r.threshold_db < -20.0 && r.threshold_db > -60.0);
     }
 

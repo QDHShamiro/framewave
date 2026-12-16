@@ -30,11 +30,14 @@ pub struct Transcript {
 
 /// Words people say while thinking. Only whole words match.
 const FILLERS: &[&str] = &[
-    "um", "uh", "uhm", "umm", "erm", "er", "ah", "hmm", "mm", "mhm", "äh", "ähm", "öh", "öhm", "hm", "eh", "ehm",
+    "um", "uh", "uhm", "umm", "erm", "er", "ah", "hmm", "mm", "mhm", "äh", "ähm", "öh", "öhm",
+    "hm", "eh", "ehm",
 ];
 
 fn bare(w: &str) -> String {
-    w.trim().trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase()
+    w.trim()
+        .trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
 }
 
 impl Transcript {
@@ -48,15 +51,30 @@ impl Transcript {
             });
             return Ok(t);
         }
-        let language = v["language"].as_str().or(v["result"]["language"].as_str()).unwrap_or("").to_string();
+        let language = v["language"]
+            .as_str()
+            .or(v["result"]["language"].as_str())
+            .unwrap_or("")
+            .to_string();
         let mut words = Vec::new();
         if let Some(segs) = v["segments"].as_array() {
             for s in segs {
                 for w in s["words"].as_array().into_iter().flatten() {
-                    let text = w["word"].as_str().or(w["text"].as_str()).unwrap_or("").trim().to_string();
-                    let (Some(a), Some(b)) = (w["start"].as_f64(), w["end"].as_f64()) else { continue };
+                    let text = w["word"]
+                        .as_str()
+                        .or(w["text"].as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let (Some(a), Some(b)) = (w["start"].as_f64(), w["end"].as_f64()) else {
+                        continue;
+                    };
                     if !text.is_empty() {
-                        words.push(Word { text, start: a + offset, end: b + offset });
+                        words.push(Word {
+                            text,
+                            start: a + offset,
+                            end: b + offset,
+                        });
                     }
                 }
             }
@@ -70,7 +88,11 @@ impl Transcript {
                     let a = tok["offsets"]["from"].as_f64().unwrap_or(0.0) / 1000.0 + offset;
                     let b = tok["offsets"]["to"].as_f64().unwrap_or(0.0) / 1000.0 + offset;
                     if text.starts_with(' ') || words.is_empty() {
-                        words.push(Word { text: text.trim().to_string(), start: a, end: b });
+                        words.push(Word {
+                            text: text.trim().to_string(),
+                            start: a,
+                            end: b,
+                        });
                     } else if let Some(last) = words.last_mut() {
                         last.text.push_str(text);
                         last.end = b;
@@ -78,7 +100,9 @@ impl Transcript {
                 }
             }
         } else {
-            bail!("unknown transcript format: expected `words`, `segments[].words` or `transcription`");
+            bail!(
+                "unknown transcript format: expected `words`, `segments[].words` or `transcription`"
+            );
         }
         if words.is_empty() {
             bail!("transcript has no word times (run whisper with --word_timestamps True)");
@@ -87,12 +111,17 @@ impl Transcript {
     }
 
     pub fn load(path: &Path) -> Result<Transcript> {
-        let s = std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let s = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
         Transcript::from_json(&serde_json::from_str(&s)?, 0.0)
     }
 
     pub fn text(&self) -> String {
-        self.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
+        self.words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Readable text with word numbers and times, one line per phrase:
@@ -126,7 +155,10 @@ impl Transcript {
                 continue;
             }
             let filler = FILLERS.contains(&b.as_str()) || extra.contains(&b);
-            let stutter = self.words.get(i + 1).is_some_and(|n| bare(&n.text) == b && n.start - w.end < 0.3);
+            let stutter = self
+                .words
+                .get(i + 1)
+                .is_some_and(|n| bare(&n.text) == b && n.start - w.end < 0.3);
             if filler || stutter {
                 out.push(i);
             }
@@ -137,7 +169,11 @@ impl Transcript {
     /// Timeline ranges that remove the given words. The cut keeps the
     /// natural pause before the next kept word.
     pub fn ranges(&self, idx: &[usize]) -> Vec<(f64, f64)> {
-        let mut idx: Vec<usize> = idx.iter().copied().filter(|&i| i < self.words.len()).collect();
+        let mut idx: Vec<usize> = idx
+            .iter()
+            .copied()
+            .filter(|&i| i < self.words.len())
+            .collect();
         idx.sort_unstable();
         idx.dedup();
         let mut out = Vec::new();
@@ -163,7 +199,11 @@ impl Transcript {
 
     /// Indices of the words matching `phrase` (case and punctuation ignored).
     pub fn find(&self, phrase: &str) -> Vec<Vec<usize>> {
-        let want: Vec<String> = phrase.split_whitespace().map(bare).filter(|w| !w.is_empty()).collect();
+        let want: Vec<String> = phrase
+            .split_whitespace()
+            .map(bare)
+            .filter(|w| !w.is_empty())
+            .collect();
         if want.is_empty() {
             return vec![];
         }
@@ -174,12 +214,49 @@ impl Transcript {
             .collect()
     }
 
+    /// Follows a ripple delete of [from, to): words inside go away, later
+    /// words move earlier. Keeps the transcript in sync with the timeline.
+    pub fn apply_cut(&mut self, from: f64, to: f64) {
+        let d = to - from;
+        if d <= 0.0 {
+            return;
+        }
+        // Whisper word times are loose: they overlap and often swallow the
+        // pause after a word. Silence cuts must not eat such words, so a word
+        // goes only when nearly all of it is inside the cut.
+        self.words.retain(|w| {
+            let len = w.end - w.start;
+            if len <= 1e-9 {
+                return !(w.start >= from && w.start < to);
+            }
+            let inside = (w.end.min(to) - w.start.max(from)).max(0.0);
+            inside / len <= 0.8
+        });
+        let shift = |t: f64| {
+            if t >= to {
+                t - d
+            } else if t > from {
+                from
+            } else {
+                t
+            }
+        };
+        for w in &mut self.words {
+            w.start = shift(w.start);
+            w.end = shift(w.end).max(w.start);
+        }
+    }
+
     /// Words inside [from, to), shifted so `from` becomes 0.
     pub fn slice(&self, from: f64, to: f64) -> Vec<Word> {
         self.words
             .iter()
             .filter(|w| w.start >= from - 0.01 && w.start < to)
-            .map(|w| Word { text: w.text.clone(), start: w.start - from, end: (w.end - from).min(to - from) })
+            .map(|w| Word {
+                text: w.text.clone(),
+                start: w.start - from,
+                end: (w.end - from).min(to - from),
+            })
             .collect()
     }
 }
@@ -195,7 +272,11 @@ pub fn whisper_command() -> Vec<String> {
 
 pub fn whisper_available() -> bool {
     let cmd = whisper_command();
-    Command::new(&cmd[0]).args(&cmd[1..]).arg("--help").output().is_ok_and(|o| o.status.success())
+    Command::new(&cmd[0])
+        .args(&cmd[1..])
+        .arg("--help")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -214,7 +295,10 @@ fn model() -> String {
 
 impl Default for TranscribeOptions {
     fn default() -> Self {
-        TranscribeOptions { model: model(), language: String::new() }
+        TranscribeOptions {
+            model: model(),
+            language: String::new(),
+        }
     }
 }
 
@@ -225,7 +309,15 @@ pub fn transcribe_file(media: &Path, o: &TranscribeOptions) -> Result<Transcript
     let mut c = Command::new(&cmd[0]);
     c.args(&cmd[1..])
         .arg(media)
-        .args(["--model", &o.model, "--word_timestamps", "True", "--output_format", "json", "--output_dir"])
+        .args([
+            "--model",
+            &o.model,
+            "--word_timestamps",
+            "True",
+            "--output_format",
+            "json",
+            "--output_dir",
+        ])
         .arg(dir.path());
     if !o.language.is_empty() {
         c.args(["--language", &o.language]);
@@ -234,9 +326,15 @@ pub fn transcribe_file(media: &Path, o: &TranscribeOptions) -> Result<Transcript
         format!("cannot run '{}'. Install openai-whisper or set FRAMEWAVE_WHISPER to a compatible command", cmd.join(" "))
     })?;
     if !out.status.success() {
-        bail!("whisper failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "whisper failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
-    let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("audio");
+    let stem = media
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audio");
     let json: PathBuf = dir.path().join(format!("{stem}.json"));
     Transcript::load(&json).context("whisper wrote no JSON")
 }
@@ -258,7 +356,11 @@ mod tests {
     use super::*;
 
     fn t() -> Transcript {
-        let w = |text: &str, a: f64, b: f64| Word { text: text.into(), start: a, end: b };
+        let w = |text: &str, a: f64, b: f64| Word {
+            text: text.into(),
+            start: a,
+            end: b,
+        };
         Transcript {
             language: "en".into(),
             words: vec![
@@ -291,7 +393,14 @@ mod tests {
         assert_eq!(t().find("Today we"), vec![vec![2, 3]]);
         let openai = serde_json::json!({"language":"en","segments":[{"words":[{"word":" Hi","start":0.1,"end":0.4}]}]});
         let tr = Transcript::from_json(&openai, 2.0).unwrap();
-        assert_eq!(tr.words[0], Word { text: "Hi".into(), start: 2.1, end: 2.4 });
+        assert_eq!(
+            tr.words[0],
+            Word {
+                text: "Hi".into(),
+                start: 2.1,
+                end: 2.4
+            }
+        );
         let cpp = serde_json::json!({"transcription":[{"tokens":[
             {"text":"[_BEG_]","offsets":{"from":0,"to":0}},
             {"text":" Hel","offsets":{"from":100,"to":200}},
@@ -300,5 +409,74 @@ mod tests {
         assert_eq!(tr.words.len(), 1);
         assert_eq!(tr.words[0].text, "Hello");
         assert!(t().numbered().starts_with("[0.00] #0 So #1 um,"));
+    }
+
+    #[test]
+    fn overlapping_word_times_are_cut_too() {
+        let w = |t: &str, s: f64, e: f64| Word {
+            text: t.into(),
+            start: s,
+            end: e,
+        };
+        let mut tr = Transcript {
+            language: "en".into(),
+            words: vec![
+                w("So,", 0.1, 1.15),
+                w("um,", 1.12, 1.7),
+                w("today", 1.74, 2.1),
+            ],
+        };
+        let r = tr.ranges(&[1]);
+        tr.apply_cut(r[0].0, r[0].1);
+        let words: Vec<&str> = tr.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(words, ["So,", "today"]);
+        assert!(tr.words[1].start >= tr.words[0].end - 1e-9);
+    }
+
+    #[test]
+    fn a_short_pause_inside_a_long_word_keeps_the_word() {
+        let w = |t: &str, s: f64, e: f64| Word {
+            text: t.into(),
+            start: s,
+            end: e,
+        };
+        let mut tr = Transcript {
+            language: "en".into(),
+            words: vec![w("So,", 0.1, 1.15), w("today", 1.2, 1.6)],
+        };
+        tr.apply_cut(0.58, 0.84);
+        assert_eq!(tr.words.len(), 2);
+        assert!((tr.words[1].start - 0.94).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_word_that_swallowed_the_pause_after_it_survives() {
+        let w = |t: &str, s: f64, e: f64| Word {
+            text: t.into(),
+            start: s,
+            end: e,
+        };
+        let mut tr = Transcript {
+            language: "en".into(),
+            words: vec![w("videos.", 3.5, 4.57), w("Oh,", 4.57, 4.9)],
+        };
+        tr.apply_cut(3.92, 4.6);
+        assert_eq!(tr.words.len(), 2);
+    }
+
+    #[test]
+    fn cuts_keep_transcript_in_sync() {
+        let mut tr = t();
+        for (a, b) in t().ranges(&[1, 3]).into_iter().rev() {
+            tr.apply_cut(a, b);
+        }
+        let words: Vec<&str> = tr.words.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(words, ["So", "today", "we", "edit", "videos."]);
+        // "today" moved 0.28 s earlier.
+        assert!(
+            (tr.words[1].start - 0.62).abs() < 1e-9,
+            "{}",
+            tr.words[1].start
+        );
     }
 }

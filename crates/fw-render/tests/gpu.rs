@@ -9,7 +9,13 @@ use fw_media::{EncodeOptions, proc};
 use fw_render::{ExportOptions, RenderOptions, Renderer, export};
 
 fn renderer(base: &Path) -> Option<Renderer> {
-    match Renderer::new(base, RenderOptions { lookahead: 0.0, ..Default::default() }) {
+    match Renderer::new(
+        base,
+        RenderOptions {
+            lookahead: 0.0,
+            ..Default::default()
+        },
+    ) {
         Ok(r) => Some(r),
         Err(e) => {
             eprintln!("skipped: no GPU ({e:#})");
@@ -19,7 +25,10 @@ fn renderer(base: &Path) -> Option<Renderer> {
 }
 
 fn have_ffmpeg() -> bool {
-    Command::new(proc::ffmpeg_path()).arg("-version").output().is_ok_and(|o| o.status.success())
+    Command::new(proc::ffmpeg_path())
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 fn px(data: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
@@ -28,7 +37,9 @@ fn px(data: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
 }
 
 fn near(a: [u8; 4], b: [u8; 4], tol: i32) -> bool {
-    a.iter().zip(b).all(|(x, y)| (*x as i32 - y as i32).abs() <= tol)
+    a.iter()
+        .zip(b)
+        .all(|(x, y)| (*x as i32 - y as i32).abs() <= tol)
 }
 
 fn project(json: &str) -> Project {
@@ -40,7 +51,9 @@ fn project(json: &str) -> Project {
 #[test]
 fn colors_blend_and_transform() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(mut r) = renderer(dir.path()) else { return };
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
     let p = project(
         r##"{"settings":{"width":64,"height":36,"fps":30},"tracks":[
           {"id":"v1","kind":"video","clips":[{"start":0,"duration":2,"color":"#ff0000"}]},
@@ -49,7 +62,11 @@ fn colors_blend_and_transform() {
     );
     let (w, h, data) = r.frame_rgba(&p, 0.5).unwrap();
     assert_eq!((w, h), (64, 36));
-    assert!(near(px(&data, w, 1, 1), [255, 0, 0, 255], 2), "corner {:?}", px(&data, w, 1, 1));
+    assert!(
+        near(px(&data, w, 1, 1), [255, 0, 0, 255], 2),
+        "corner {:?}",
+        px(&data, w, 1, 1)
+    );
     let c = px(&data, w, 32, 18);
     assert!(near(c, [128, 0, 128, 255], 3), "center {c:?}");
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
@@ -58,7 +75,9 @@ fn colors_blend_and_transform() {
 #[test]
 fn text_and_effects_draw() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(mut r) = renderer(dir.path()) else { return };
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
     let p = project(
         r##"{"settings":{"width":320,"height":180,"fps":30},"tracks":[
           {"id":"v1","kind":"video","clips":[{"start":0,"duration":2,
@@ -66,7 +85,12 @@ fn text_and_effects_draw() {
              "effects":[{"plugin":"glow","params":{"intensity":1.0}},{"plugin":"shake"}]}]}]}"##,
     );
     let (w, h, data) = r.frame_rgba(&p, 0.3).unwrap();
-    let bright = data.chunks_exact(4).filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200).count();
+    let bright = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[0] > 200 && p[1] > 200 && p[2] > 200)
+        .count();
     assert!(bright > 300, "text missing: {bright} white pixels");
     assert!(near(px(&data, w, 2, h - 2), [0, 0, 0, 255], 2));
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
@@ -75,7 +99,9 @@ fn text_and_effects_draw() {
 #[test]
 fn pack_i420_levels_odd_half_height() {
     let dir = tempfile::tempdir().unwrap();
-    let Some(mut r) = renderer(dir.path()) else { return };
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
     // 38 / 2 = 19 chroma rows: the case that breaks naive packing (like 1350).
     let p = project(
         r##"{"settings":{"width":64,"height":38,"fps":30},"tracks":[
@@ -88,7 +114,10 @@ fn pack_i420_levels_odd_half_height() {
     assert!((f[0] as i32 - 16).abs() <= 1, "black Y {}", f[0]);
     assert!((f[w - 1] as i32 - 235).abs() <= 1, "white Y {}", f[w - 1]);
     let u = &f[w * h..w * h + w * h / 4];
-    assert!(u.iter().all(|&v| (v as i32 - 128).abs() <= 1), "grey has no chroma");
+    assert!(
+        u.iter().all(|&v| (v as i32 - 128).abs() <= 1),
+        "grey has no chroma"
+    );
     let last_row = &f[(h - 1) * w..h * w];
     assert!((last_row[w - 1] as i32 - 235).abs() <= 1);
 }
@@ -105,8 +134,26 @@ fn export_video_with_transition_and_audio() {
     }
     let src = dir.path().join("in.mp4");
     let ok = proc::ffmpeg()
-        .args(["-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3"])
-        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+        .args([
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=s=320x240:r=30:d=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=440:d=3",
+        ])
+        .args([
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
         .arg(&src)
         .status()
         .unwrap()
@@ -123,7 +170,13 @@ fn export_video_with_transition_and_audio() {
              "text":{"content":"framewave","size":48,"outline":"#000000","outline_width":3}}]}]}"##,
     );
     let out = dir.path().join("out.mp4");
-    let opts = ExportOptions { encode: EncodeOptions { hardware: false, ..Default::default() }, ..Default::default() };
+    let opts = ExportOptions {
+        encode: EncodeOptions {
+            hardware: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let mut calls = 0;
     let rep = export(&p, dir.path(), &out, &opts, &mut |_, _| {
         calls += 1;
@@ -137,8 +190,15 @@ fn export_video_with_transition_and_audio() {
     let info = fw_media::probe(&out).unwrap();
     assert_eq!((info.width, info.height), (360, 640));
     assert!(info.has_audio);
-    assert!((info.duration - 2.0).abs() < 0.1, "duration {}", info.duration);
-    eprintln!("export: {:.1} fps, {:.2}x realtime, {} on {}", rep.fps, rep.realtime, rep.encoder, rep.gpu);
+    assert!(
+        (info.duration - 2.0).abs() < 0.1,
+        "duration {}",
+        info.duration
+    );
+    eprintln!(
+        "export: {:.1} fps, {:.2}x realtime, {} on {}",
+        rep.fps, rep.realtime, rep.encoder, rep.gpu
+    );
     let leftovers: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
         .filter_map(|e| e.ok())

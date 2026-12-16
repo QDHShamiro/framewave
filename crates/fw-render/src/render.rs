@@ -25,7 +25,11 @@ pub struct RenderOptions {
 
 impl Default for RenderOptions {
     fn default() -> Self {
-        RenderOptions { scale: 1.0, proxies: false, lookahead: 1.0 }
+        RenderOptions {
+            scale: 1.0,
+            proxies: false,
+            lookahead: 1.0,
+        }
     }
 }
 
@@ -120,7 +124,10 @@ impl Renderer {
 
     pub fn canvas_size(&self, p: &Project) -> (u32, u32) {
         let s = self.opts.scale;
-        (even(p.settings.width as f64 * s), even(p.settings.height as f64 * s))
+        (
+            even(p.settings.width as f64 * s),
+            even(p.settings.height as f64 * s),
+        )
     }
 
     pub fn decoders(&self) -> usize {
@@ -142,12 +149,20 @@ impl Renderer {
         self.media.end_frame();
     }
 
-    fn render_into(&mut self, enc: &mut wgpu::CommandEncoder, p: &Project, t: f64) -> Result<wgpu::Texture> {
+    fn render_into(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        p: &Project,
+        t: f64,
+    ) -> Result<wgpu::Texture> {
         self.media.begin_frame();
         self.canvas = self.canvas_size(p);
         let (w, h) = self.canvas;
         if w > self.gpu.max_texture || h * 3 / 2 > self.gpu.max_texture {
-            anyhow::bail!("canvas {w}x{h} is larger than this GPU allows ({})", self.gpu.max_texture);
+            anyhow::bail!(
+                "canvas {w}x{h} is larger than this GPU allows ({})",
+                self.gpu.max_texture
+            );
         }
         let canvas = self.pool.take(&self.gpu, w, h, RGBA);
         let bg = parse_color(&p.settings.background).unwrap_or([0.0, 0.0, 0.0, 1.0]);
@@ -168,16 +183,33 @@ impl Renderer {
         let ahead = self.opts.lookahead;
         for c in &track.clips {
             if c.start > t && c.start <= t + ahead && c.kind() == ClipKind::Media {
-                let Some((path, info, size)) = self.media_plan(c) else { continue };
+                let Some((path, info, size)) = self.media_plan(c) else {
+                    continue;
+                };
                 if !info.still {
                     let src = c.source_time(c.start);
-                    self.media.prefetch(&self.gpu, &c.id, &path, size.0, size.1, info.fps, info.duration, src);
+                    self.media.prefetch(
+                        &self.gpu,
+                        &c.id,
+                        &path,
+                        size.0,
+                        size.1,
+                        info.fps,
+                        info.duration,
+                        src,
+                    );
                 }
             }
         }
     }
 
-    fn draw_track(&mut self, enc: &mut wgpu::CommandEncoder, track: &Track, t: f64, canvas: &wgpu::Texture) -> Result<()> {
+    fn draw_track(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        track: &Track,
+        t: f64,
+        canvas: &wgpu::Texture,
+    ) -> Result<()> {
         for b in &track.clips {
             let Some(tr) = &b.transition else { continue };
             let d = tr.duration;
@@ -185,15 +217,22 @@ impl Renderer {
             if d <= 0.0 || t < w0 || t >= w0 + d {
                 continue;
             }
-            let Some(plugin) = self.registry.get(&tr.plugin).filter(|p| p.manifest.kind == PluginKind::Transition).cloned()
+            let Some(plugin) = self
+                .registry
+                .get(&tr.plugin)
+                .filter(|p| p.manifest.kind == PluginKind::Transition)
+                .cloned()
             else {
-                self.warnings.insert(format!("clip {}: unknown transition '{}'", b.id, tr.plugin));
+                self.warnings
+                    .insert(format!("clip {}: unknown transition '{}'", b.id, tr.plugin));
                 continue;
             };
             let a = track
                 .clips
                 .iter()
-                .filter(|c| !std::ptr::eq(*c, b) && c.end() <= b.start + 0.05 && c.end() >= b.start - 0.05)
+                .filter(|c| {
+                    !std::ptr::eq(*c, b) && c.end() <= b.start + 0.05 && c.end() >= b.start - 0.05
+                })
                 .max_by(|x, y| x.end().total_cmp(&y.end()));
             let (w, h) = self.canvas;
             let ta = self.pool.take(&self.gpu, w, h, RGBA);
@@ -206,10 +245,29 @@ impl Renderer {
             self.draw_clip(enc, b, t, &tb)?;
             let out = self.pool.take(&self.gpu, w, h, RGBA);
             let prog = ((t - w0) / d) as f32;
-            let fw = [w as f32, h as f32, (t - w0) as f32, prog, d as f32, seed(&b.id), 0.0, 0.0];
+            let fw = [
+                w as f32,
+                h as f32,
+                (t - w0) as f32,
+                prog,
+                d as f32,
+                seed(&b.id),
+                0.0,
+                0.0,
+            ];
             let params = plugin.param_values(&|id| tr.params.get(id).copied());
             self.run_plugin(enc, &plugin, &ta, &tb, &out, fw, params)?;
-            self.composite(enc, &out, canvas, [w as f64, h as f64], [w as f64 / 2.0, h as f64 / 2.0], 0.0, 1.0, [0.0; 4], Some(Blend::Normal));
+            self.composite(
+                enc,
+                &out,
+                canvas,
+                [w as f64, h as f64],
+                [w as f64 / 2.0, h as f64 / 2.0],
+                0.0,
+                1.0,
+                [0.0; 4],
+                Some(Blend::Normal),
+            );
             return Ok(());
         }
         for c in &track.clips {
@@ -220,7 +278,13 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_clip(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64, target: &wgpu::Texture) -> Result<()> {
+    fn draw_clip(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        c: &Clip,
+        t: f64,
+        target: &wgpu::Texture,
+    ) -> Result<()> {
         let local = t - c.start;
         let tr = &c.transform;
         let opacity = tr.opacity.at(local) * fade(c, local);
@@ -230,22 +294,54 @@ impl Renderer {
         let (w, h) = self.canvas;
         if c.kind() == ClipKind::Adjust {
             let snap = self.pool.take(&self.gpu, w, h, RGBA);
-            enc.copy_texture_to_texture(target.as_image_copy(), snap.as_image_copy(), target.size());
-            let layer = Layer { tex: snap, size: (w as f64, h as f64) };
+            enc.copy_texture_to_texture(
+                target.as_image_copy(),
+                snap.as_image_copy(),
+                target.size(),
+            );
+            let layer = Layer {
+                tex: snap,
+                size: (w as f64, h as f64),
+            };
             let out = self.effects(enc, c, local, layer)?;
             let full = [w as f64, h as f64];
-            self.composite(enc, &out.tex, target, full, [full[0] / 2.0, full[1] / 2.0], 0.0, opacity, [0.0; 4], Some(Blend::Normal));
+            self.composite(
+                enc,
+                &out.tex,
+                target,
+                full,
+                [full[0] / 2.0, full[1] / 2.0],
+                0.0,
+                opacity,
+                [0.0; 4],
+                Some(Blend::Normal),
+            );
             return Ok(());
         }
-        let Some(layer) = self.clip_layer(enc, c, t)? else { return Ok(()) };
+        let Some(layer) = self.clip_layer(enc, c, t)? else {
+            return Ok(());
+        };
         let layer = self.effects(enc, c, local, layer)?;
         let s = self.opts.scale;
         let k = tr.scale.at(local);
         let size = [layer.size.0 * k, layer.size.1 * k];
-        let center = [w as f64 / 2.0 + tr.x.at(local) * s, h as f64 / 2.0 + tr.y.at(local) * s];
+        let center = [
+            w as f64 / 2.0 + tr.x.at(local) * s,
+            h as f64 / 2.0 + tr.y.at(local) * s,
+        ];
         let rot = tr.rotation.at(local).to_radians();
         let crop = tr.crop.map(|v| v.clamp(0.0, 1.0));
-        self.composite(enc, &layer.tex, target, size, center, rot, opacity, crop, Some(c.blend));
+        self.composite(
+            enc,
+            &layer.tex,
+            target,
+            size,
+            center,
+            rot,
+            opacity,
+            crop,
+            Some(c.blend),
+        );
         Ok(())
     }
 
@@ -263,7 +359,12 @@ impl Renderer {
         };
         let (w, h) = self.canvas;
         let native = (info.width.max(2) as f64, info.height.max(2) as f64);
-        let base = fit_size(c.transform.fit, native, (w as f64, h as f64), self.opts.scale);
+        let base = fit_size(
+            c.transform.fit,
+            native,
+            (w as f64, h as f64),
+            self.opts.scale,
+        );
         let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
         let k = ((base.0 * grow) / native.0).min(1.0);
         let size = (even(native.0 * k), even(native.1 * k));
@@ -277,31 +378,65 @@ impl Renderer {
         Some((decode, info, size))
     }
 
-    fn clip_layer(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64) -> Result<Option<Layer>> {
+    fn clip_layer(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        c: &Clip,
+        t: f64,
+    ) -> Result<Option<Layer>> {
         let (w, h) = self.canvas;
         let s = self.opts.scale;
         match c.kind() {
             ClipKind::Color => {
-                let col = c.color.as_deref().and_then(parse_color).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                let col = c
+                    .color
+                    .as_deref()
+                    .and_then(parse_color)
+                    .unwrap_or([0.0, 0.0, 0.0, 1.0]);
                 let tex = self.pool.take(&self.gpu, w, h, RGBA);
                 clear(enc, &tex, premul(col));
-                Ok(Some(Layer { tex, size: (w as f64, h as f64) }))
+                Ok(Some(Layer {
+                    tex,
+                    size: (w as f64, h as f64),
+                }))
             }
             ClipKind::Text => {
-                let Some(style) = &c.text else { return Ok(None) };
+                let Some(style) = &c.text else {
+                    return Ok(None);
+                };
                 let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
-                let extra = if c.effects.is_empty() { 0.0 } else { style.size * s * grow * 0.6 };
-                let max_w = if style.max_width > 0.0 { style.max_width * s } else { w as f64 * 0.88 } * grow;
+                let extra = if c.effects.is_empty() {
+                    0.0
+                } else {
+                    style.size * s * grow * 0.6
+                };
+                let max_w = if style.max_width > 0.0 {
+                    style.max_width * s
+                } else {
+                    w as f64 * 0.88
+                } * grow;
                 let mut hsh = DefaultHasher::new();
-                serde_json::to_string(style).unwrap_or_default().hash(&mut hsh);
-                (s.to_bits(), grow.to_bits(), max_w.to_bits(), extra.to_bits()).hash(&mut hsh);
+                serde_json::to_string(style)
+                    .unwrap_or_default()
+                    .hash(&mut hsh);
+                (
+                    s.to_bits(),
+                    grow.to_bits(),
+                    max_w.to_bits(),
+                    extra.to_bits(),
+                )
+                    .hash(&mut hsh);
                 let key = hsh.finish();
                 if !self.texts.contains_key(&key) {
                     let (font, found) = self.fonts.get(&style.font, &self.base);
                     if !found {
-                        self.warnings.insert(format!("clip {}: font '{}' not found, using Anton", c.id, style.font));
+                        self.warnings.insert(format!(
+                            "clip {}: font '{}' not found, using Anton",
+                            c.id, style.font
+                        ));
                     }
-                    let img = rasterize(style, &font, (s * grow) as f32, max_w as f32, extra as f32);
+                    let img =
+                        rasterize(style, &font, (s * grow) as f32, max_w as f32, extra as f32);
                     let tex = self.gpu.texture(img.width, img.height, RGBA);
                     self.gpu.upload(&tex, &img.rgba, img.width * 4);
                     if self.texts.len() > 256 {
@@ -311,10 +446,15 @@ impl Renderer {
                 }
                 let (tex, grow) = self.texts.get(&key).cloned().context("text cache")?;
                 let sz = tex.size();
-                Ok(Some(Layer { tex, size: (sz.width as f64 / grow, sz.height as f64 / grow) }))
+                Ok(Some(Layer {
+                    tex,
+                    size: (sz.width as f64 / grow, sz.height as f64 / grow),
+                }))
             }
             ClipKind::Media => {
-                let Some((path, info, size)) = self.media_plan(c) else { return Ok(None) };
+                let Some((path, info, size)) = self.media_plan(c) else {
+                    return Ok(None);
+                };
                 let native = (info.width.max(2) as f64, info.height.max(2) as f64);
                 let base = fit_size(c.transform.fit, native, (w as f64, h as f64), s);
                 let tex = if info.still {
@@ -346,17 +486,41 @@ impl Renderer {
         }
     }
 
-    fn effects(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, local: f64, mut layer: Layer) -> Result<Layer> {
+    fn effects(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        c: &Clip,
+        local: f64,
+        mut layer: Layer,
+    ) -> Result<Layer> {
         for e in c.effects.iter().filter(|e| !e.disabled) {
-            let Some(plugin) = self.registry.get(&e.plugin).filter(|p| p.manifest.kind == PluginKind::Effect).cloned()
+            let Some(plugin) = self
+                .registry
+                .get(&e.plugin)
+                .filter(|p| p.manifest.kind == PluginKind::Effect)
+                .cloned()
             else {
-                self.warnings.insert(format!("clip {}: unknown effect '{}'", c.id, e.plugin));
+                self.warnings
+                    .insert(format!("clip {}: unknown effect '{}'", c.id, e.plugin));
                 continue;
             };
             let sz = layer.tex.size();
             let out = self.pool.take(&self.gpu, sz.width, sz.height, RGBA);
-            let prog = if c.duration > 0.0 { (local / c.duration) as f32 } else { 0.0 };
-            let fw = [sz.width as f32, sz.height as f32, local as f32, prog, c.duration as f32, seed(&c.id), 0.0, 0.0];
+            let prog = if c.duration > 0.0 {
+                (local / c.duration) as f32
+            } else {
+                0.0
+            };
+            let fw = [
+                sz.width as f32,
+                sz.height as f32,
+                local as f32,
+                prog,
+                c.duration as f32,
+                seed(&c.id),
+                0.0,
+                0.0,
+            ];
             let params = plugin.param_values(&|id| e.params.get(id).map(|a| a.at(local)));
             if self.run_plugin(enc, &plugin, &layer.tex, &layer.tex, &out, fw, params)? {
                 layer.tex = out;
@@ -380,7 +544,8 @@ impl Renderer {
             Ok(Some(p)) => p.clone(),
             Ok(None) => return Ok(false),
             Err(e) => {
-                self.warnings.insert(format!("plugin {}: {e:#}", plugin.id()));
+                self.warnings
+                    .insert(format!("plugin {}: {e:#}", plugin.id()));
                 return Ok(false);
             }
         };
@@ -389,7 +554,13 @@ impl Renderer {
         let bg = bind_group(
             &self.gpu,
             &self.pipes.plugin_layout,
-            &[Res::Uni(&ub, uo, 32), Res::Uni(&pb, po, 64), Res::Tex(a), Res::Tex(b), Res::Samp(&self.pipes.sampler)],
+            &[
+                Res::Uni(&ub, uo, 32),
+                Res::Uni(&pb, po, 64),
+                Res::Tex(a),
+                Res::Tex(b),
+                Res::Samp(&self.pipes.sampler),
+            ],
         );
         pass(enc, out, &pipeline, &bg, Some([0.0; 4]));
         Ok(true)
@@ -427,7 +598,11 @@ impl Renderer {
         let bg = bind_group(
             &self.gpu,
             &self.pipes.comp_layout,
-            &[Res::Uni(&ub, uo, 48), Res::Tex(src), Res::Samp(&self.pipes.sampler)],
+            &[
+                Res::Uni(&ub, uo, 48),
+                Res::Tex(src),
+                Res::Samp(&self.pipes.sampler),
+            ],
         );
         pass(enc, target, self.pipes.composite(blend), &bg, None);
     }
@@ -450,7 +625,11 @@ impl Renderer {
         let bg = bind_group(
             &self.gpu,
             &self.pipes.pack_layout,
-            &[Res::Uni(&ub, uo, 16), Res::Tex(&canvas), Res::Samp(&self.pipes.sampler)],
+            &[
+                Res::Uni(&ub, uo, 16),
+                Res::Tex(&canvas),
+                Res::Samp(&self.pipes.sampler),
+            ],
         );
         pass(&mut enc, &packed, &self.pipes.pack, &bg, None);
         self.submit(enc);

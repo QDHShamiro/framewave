@@ -14,7 +14,12 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(project: Project) -> Self {
-        Editor { project, undo: Vec::new(), redo: Vec::new(), limit: 200 }
+        Editor {
+            project,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            limit: 200,
+        }
     }
 
     pub fn project(&self) -> &Project {
@@ -85,10 +90,30 @@ mod tests {
     #[test]
     fn undo_redo_and_atomic_batches() {
         let mut e = Editor::new(Project::default());
-        e.edit(&[Op::AddClip { track: "v1".into(), clip: Clip::media("a.mp4", 0.0, 2.0) }]).unwrap();
-        assert!(e.edit(&[Op::Split { clip: "c1".into(), at: 1.0 }, Op::Split { clip: "nope".into(), at: 1.0 }]).is_err());
+        e.edit(&[Op::AddClip {
+            track: "v1".into(),
+            clip: Clip::media("a.mp4", 0.0, 2.0),
+        }])
+        .unwrap();
+        assert!(
+            e.edit(&[
+                Op::Split {
+                    clip: "c1".into(),
+                    at: 1.0
+                },
+                Op::Split {
+                    clip: "nope".into(),
+                    at: 1.0
+                }
+            ])
+            .is_err()
+        );
         assert_eq!(e.project().track("v1").unwrap().clips.len(), 1);
-        e.edit(&[Op::Split { clip: "c1".into(), at: 1.0 }]).unwrap();
+        e.edit(&[Op::Split {
+            clip: "c1".into(),
+            at: 1.0,
+        }])
+        .unwrap();
         assert_eq!(e.project().track("v1").unwrap().clips.len(), 2);
         assert!(e.undo());
         assert_eq!(e.project().track("v1").unwrap().clips.len(), 1);

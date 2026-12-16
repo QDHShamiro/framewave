@@ -49,7 +49,13 @@ fn sample_rate() -> u32 {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { width: 1920, height: 1080, fps: 30.0, background: black(), sample_rate: 48_000 }
+        Settings {
+            width: 1920,
+            height: 1080,
+            fps: 30.0,
+            background: black(),
+            sample_rate: 48_000,
+        }
     }
 }
 
@@ -162,7 +168,10 @@ impl Clip {
     }
 
     pub fn media(src: impl Into<String>, start: f64, duration: f64) -> Self {
-        Clip { src: Some(src.into()), ..Clip::new(start, duration) }
+        Clip {
+            src: Some(src.into()),
+            ..Clip::new(start, duration)
+        }
     }
 
     pub fn end(&self) -> f64 {
@@ -379,8 +388,22 @@ impl Default for Project {
             version: FORMAT_VERSION,
             settings: Settings::default(),
             tracks: vec![
-                Track { id: "v1".into(), kind: TrackKind::Video, name: None, muted: false, hidden: false, clips: vec![] },
-                Track { id: "a1".into(), kind: TrackKind::Audio, name: None, muted: false, hidden: false, clips: vec![] },
+                Track {
+                    id: "v1".into(),
+                    kind: TrackKind::Video,
+                    name: None,
+                    muted: false,
+                    hidden: false,
+                    clips: vec![],
+                },
+                Track {
+                    id: "a1".into(),
+                    kind: TrackKind::Audio,
+                    name: None,
+                    muted: false,
+                    hidden: false,
+                    clips: vec![],
+                },
             ],
             markers: vec![],
         }
@@ -411,7 +434,8 @@ impl Project {
     pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
         let s = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
-        Self::from_json(&s).map_err(|e| anyhow::anyhow!("{} is not a valid project: {e}", path.display()))
+        Self::from_json(&s)
+            .map_err(|e| anyhow::anyhow!("{} is not a valid project: {e}", path.display()))
     }
 
     /// Writes atomically (temp file + rename) so a crash never leaves half a project.
@@ -468,7 +492,12 @@ impl Project {
 
     /// A fresh id like `c12` that no clip uses yet.
     pub fn next_clip_id(&self) -> String {
-        self.next_id("c", self.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())))
+        self.next_id(
+            "c",
+            self.tracks
+                .iter()
+                .flat_map(|t| t.clips.iter().map(|c| c.id.as_str())),
+        )
     }
 
     pub fn next_track_id(&self, kind: TrackKind) -> String {

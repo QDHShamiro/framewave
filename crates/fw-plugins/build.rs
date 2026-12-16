@@ -8,7 +8,12 @@ fn main() {
     println!("cargo:rerun-if-changed={}", root.display());
     let mut code = String::from("pub static BUILTIN: &[(&str, &str, &str)] = &[\n");
     let mut dirs: Vec<_> = std::fs::read_dir(&root)
-        .map(|r| r.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.join("plugin.toml").exists()).collect())
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.join("plugin.toml").exists())
+                .collect()
+        })
         .unwrap_or_default();
     dirs.sort();
     for d in dirs {
@@ -16,7 +21,12 @@ fn main() {
         let toml = std::fs::read_to_string(&toml_path).unwrap();
         let shader_name = toml
             .lines()
-            .find_map(|l| l.trim().strip_prefix("shader").and_then(|r| r.split('"').nth(1)).map(String::from))
+            .find_map(|l| {
+                l.trim()
+                    .strip_prefix("shader")
+                    .and_then(|r| r.split('"').nth(1))
+                    .map(String::from)
+            })
             .unwrap_or_else(|| "shader.wgsl".into());
         let shader_path = d.join(&shader_name);
         let shader = std::fs::read_to_string(&shader_path).unwrap_or_default();

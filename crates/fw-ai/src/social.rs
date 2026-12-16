@@ -55,22 +55,42 @@ pub fn punch_ops(p: &Project, times: &[f64], amount: f64) -> Vec<Op> {
     for (id, locals) in per_clip {
         let Some(c) = p.clip(&id) else { continue };
         let base = c.transform.scale.at(0.0);
-        let mut keys = vec![Key { t: 0.0, v: base, ease: Ease::Linear }];
+        let mut keys = vec![Key {
+            t: 0.0,
+            v: base,
+            ease: Ease::Linear,
+        }];
         for l in locals {
             let l = crate::round(l);
             if l > 0.02 {
-                keys.push(Key { t: crate::round(l - 0.02), v: base, ease: Ease::Linear });
+                keys.push(Key {
+                    t: crate::round(l - 0.02),
+                    v: base,
+                    ease: Ease::Linear,
+                });
             }
             if keys.last().is_some_and(|k| k.t >= l) {
                 keys.pop();
             }
-            keys.push(Key { t: l, v: base * (1.0 + amount), ease: Ease::Out });
-            keys.push(Key { t: crate::round(l + 0.22), v: base, ease: Ease::Linear });
+            keys.push(Key {
+                t: l,
+                v: base * (1.0 + amount),
+                ease: Ease::Out,
+            });
+            keys.push(Key {
+                t: crate::round(l + 0.22),
+                v: base,
+                ease: Ease::Linear,
+            });
         }
         keys.dedup_by(|b, a| (a.t - b.t).abs() < 1e-6);
         keys.retain(|k| k.t <= c.duration);
         let value = serde_json::to_value(Anim::Keys(keys)).unwrap_or_default();
-        ops.push(Op::Set { clip: id, path: "transform.scale".into(), value });
+        ops.push(Op::Set {
+            clip: id,
+            path: "transform.scale".into(),
+            value,
+        });
     }
     ops
 }
@@ -96,17 +116,29 @@ fn two() -> usize {
 
 impl Default for BeatCutOptions {
     fn default() -> Self {
-        BeatCutOptions { every: 2, from: 0.0, to: None, skip: 0.0 }
+        BeatCutOptions {
+            every: 2,
+            from: 0.0,
+            to: None,
+            skip: 0.0,
+        }
     }
 }
 
-/// Lays `sources` on a new video track, one shot per beat section, cycling
+/// Lays `sources` on the first empty video track (or a new one), one shot per beat section, cycling
 /// through the sources and moving forward in each so no shot repeats.
-pub fn beatcut_ops(p: &Project, base: &Path, sources: &[String], beats: &Beats, o: &BeatCutOptions) -> Result<Vec<Op>> {
+pub fn beatcut_ops(
+    p: &Project,
+    base: &Path,
+    sources: &[String],
+    beats: &Beats,
+    o: &BeatCutOptions,
+) -> Result<Vec<Op>> {
     if sources.is_empty() {
         bail!("give at least one video to cut");
     }
-    let to = o.to.unwrap_or_else(|| beats.beats.last().copied().unwrap_or(0.0));
+    let to =
+        o.to.unwrap_or_else(|| beats.beats.last().copied().unwrap_or(0.0));
     let mut cuts = beats.pick(o.every, 0, o.from, to);
     if cuts.first().is_none_or(|c| *c > o.from + 0.01) {
         cuts.insert(0, o.from);
@@ -116,11 +148,31 @@ pub fn beatcut_ops(p: &Project, base: &Path, sources: &[String], beats: &Beats, 
     let mut lens = Vec::new();
     for s in sources {
         let info = fw_media::probe(&fw_media::resolve(base, s))?;
-        lens.push(if info.still { f64::INFINITY } else { info.duration });
+        lens.push(if info.still {
+            f64::INFINITY
+        } else {
+            info.duration
+        });
     }
     let mut pos: Vec<f64> = vec![o.skip; sources.len()];
-    let track = p.next_track_id(TrackKind::Video);
-    let mut ops = vec![Op::AddTrack { kind: TrackKind::Video, id: Some(track.clone()), index: None }];
+    let (track, mut ops) = match p
+        .tracks
+        .iter()
+        .find(|t| t.kind == TrackKind::Video && t.clips.is_empty())
+    {
+        Some(t) => (t.id.clone(), Vec::new()),
+        None => {
+            let id = p.next_track_id(TrackKind::Video);
+            (
+                id.clone(),
+                vec![Op::AddTrack {
+                    kind: TrackKind::Video,
+                    id: Some(id),
+                    index: None,
+                }],
+            )
+        }
+    };
     for (k, w) in cuts.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let s = k % sources.len();
@@ -132,7 +184,10 @@ pub fn beatcut_ops(p: &Project, base: &Path, sources: &[String], beats: &Beats, 
         clip.in_point = crate::round(pos[s].min((lens[s] - len).max(0.0)));
         clip.transform.fit = fw_core::Fit::Cover;
         pos[s] += len;
-        ops.push(Op::AddClip { track: track.clone(), clip });
+        ops.push(Op::AddClip {
+            track: track.clone(),
+            clip,
+        });
     }
     Ok(ops)
 }
@@ -158,8 +213,15 @@ pub fn look_ops(p: &Project, beats: &Beats, look: Look) -> Vec<Op> {
             Look::Clean => [("contrast", 1.06), ("saturation", 1.08)],
             Look::Full => [("contrast", 1.15), ("saturation", 1.25)],
         };
-        let params = grade.iter().map(|(k, v)| (k.to_string(), Anim::Const(*v))).collect();
-        ops.push(Op::AddEffect { clip: c.id.clone(), plugin: "grade".into(), params });
+        let params = grade
+            .iter()
+            .map(|(k, v)| (k.to_string(), Anim::Const(*v)))
+            .collect();
+        ops.push(Op::AddEffect {
+            clip: c.id.clone(),
+            plugin: "grade".into(),
+            params,
+        });
     }
     if look == Look::Full {
         for c in &clips {
@@ -178,21 +240,41 @@ pub fn look_ops(p: &Project, beats: &Beats, look: Look) -> Vec<Op> {
             let l = d - c.start;
             let spike = |peak: f64, len: f64| {
                 Anim::Keys(vec![
-                    Key { t: 0.0, v: 0.0, ease: Ease::Hold },
-                    Key { t: crate::round((l - 0.01).max(0.0)), v: 0.0, ease: Ease::Linear },
-                    Key { t: crate::round(l), v: peak, ease: Ease::Out },
-                    Key { t: crate::round(l + len), v: 0.0, ease: Ease::Linear },
+                    Key {
+                        t: 0.0,
+                        v: 0.0,
+                        ease: Ease::Hold,
+                    },
+                    Key {
+                        t: crate::round((l - 0.01).max(0.0)),
+                        v: 0.0,
+                        ease: Ease::Linear,
+                    },
+                    Key {
+                        t: crate::round(l),
+                        v: peak,
+                        ease: Ease::Out,
+                    },
+                    Key {
+                        t: crate::round(l + len),
+                        v: 0.0,
+                        ease: Ease::Linear,
+                    },
                 ])
             };
             ops.push(Op::AddEffect {
                 clip: c.id.clone(),
                 plugin: "shake".into(),
-                params: [("amount".to_string(), spike(1.0, 0.6))].into_iter().collect(),
+                params: [("amount".to_string(), spike(1.0, 0.6))]
+                    .into_iter()
+                    .collect(),
             });
             ops.push(Op::AddEffect {
                 clip: c.id.clone(),
                 plugin: "glitch".into(),
-                params: [("amount".to_string(), spike(0.8, 0.3))].into_iter().collect(),
+                params: [("amount".to_string(), spike(0.8, 0.3))]
+                    .into_iter()
+                    .collect(),
             });
         }
     }
@@ -208,15 +290,26 @@ mod tests {
         assert!(p.track("v1").is_some());
         let mut ed = fw_core::Editor::new(p);
         ed.edit(&[
-            Op::AddClip { track: "v1".into(), clip: Clip::media("a.mp4", 0.0, 2.0) },
-            Op::AddClip { track: "v1".into(), clip: Clip::media("b.mp4", 2.0, 2.0) },
+            Op::AddClip {
+                track: "v1".into(),
+                clip: Clip::media("a.mp4", 0.0, 2.0),
+            },
+            Op::AddClip {
+                track: "v1".into(),
+                clip: Clip::media("b.mp4", 2.0, 2.0),
+            },
         ])
         .unwrap();
         ed.into_project()
     }
 
     fn beats() -> Beats {
-        Beats { bpm: 120.0, beats: (0..8).map(|i| i as f64 * 0.5).collect(), drops: vec![2.0], ..Default::default() }
+        Beats {
+            bpm: 120.0,
+            beats: (0..8).map(|i| i as f64 * 0.5).collect(),
+            drops: vec![2.0],
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -240,9 +333,15 @@ mod tests {
         ed.edit(&ops).unwrap();
         let pr = ed.project();
         let b = &pr.tracks[0].clips[1];
-        assert_eq!(b.transition.as_ref().map(|t| t.plugin.as_str()), Some("flash"));
+        assert_eq!(
+            b.transition.as_ref().map(|t| t.plugin.as_str()),
+            Some("flash")
+        );
         assert!(b.effects.iter().any(|e| e.plugin == "shake"));
-        let errors: Vec<_> = fw_core::validate(pr).into_iter().filter(|i| i.level == fw_core::Level::Error).collect();
+        let errors: Vec<_> = fw_core::validate(pr)
+            .into_iter()
+            .filter(|i| i.level == fw_core::Level::Error)
+            .collect();
         assert!(errors.is_empty(), "{errors:?}");
     }
 }

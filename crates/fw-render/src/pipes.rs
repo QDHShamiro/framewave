@@ -65,7 +65,9 @@ pub fn bind_group(gpu: &Gpu, layout: &wgpu::BindGroupLayout, res: &[Res]) -> wgp
         .map(|(i, r)| wgpu::BindGroupEntry {
             binding: i as u32,
             resource: match r {
-                Res::Tex(_) => wgpu::BindingResource::TextureView(views[i].as_ref().unwrap_or_else(|| unreachable!())),
+                Res::Tex(_) => wgpu::BindingResource::TextureView(
+                    views[i].as_ref().unwrap_or_else(|| unreachable!()),
+                ),
                 Res::Samp(s) => wgpu::BindingResource::Sampler(s),
                 Res::Uni(b, off, size) => wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: b,
@@ -75,18 +77,35 @@ pub fn bind_group(gpu: &Gpu, layout: &wgpu::BindGroupLayout, res: &[Res]) -> wgp
             },
         })
         .collect();
-    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
 }
 
 fn blend_state(b: Option<Blend>) -> Option<wgpu::BlendState> {
     use wgpu::{BlendComponent as C, BlendFactor as F, BlendOperation as O};
-    let comp = |src, dst| C { src_factor: src, dst_factor: dst, operation: O::Add };
+    let comp = |src, dst| C {
+        src_factor: src,
+        dst_factor: dst,
+        operation: O::Add,
+    };
     let alpha = comp(F::One, F::OneMinusSrcAlpha);
     Some(match b? {
         Blend::Normal => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
-        Blend::Add => wgpu::BlendState { color: comp(F::One, F::One), alpha },
-        Blend::Screen => wgpu::BlendState { color: comp(F::One, F::OneMinusSrc), alpha },
-        Blend::Multiply => wgpu::BlendState { color: comp(F::Dst, F::OneMinusSrcAlpha), alpha },
+        Blend::Add => wgpu::BlendState {
+            color: comp(F::One, F::One),
+            alpha,
+        },
+        Blend::Screen => wgpu::BlendState {
+            color: comp(F::One, F::OneMinusSrc),
+            alpha,
+        },
+        Blend::Multiply => wgpu::BlendState {
+            color: comp(F::Dst, F::OneMinusSrcAlpha),
+            alpha,
+        },
     })
 }
 
@@ -101,37 +120,43 @@ fn pipeline(
 ) -> wgpu::RenderPipeline {
     let module = gpu
         .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(src.into()) });
-    let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: None,
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: None,
-        layout: Some(&pl),
-        vertex: wgpu::VertexState {
-            module: &module,
-            entry_point: Some(vs),
-            compilation_options: Default::default(),
-            buffers: &[],
-        },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: &module,
-            entry_point: Some(fs),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: blend_state(blend),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(src.into()),
+        });
+    let pl = gpu
+        .device
+        .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(layout)],
+            immediate_size: 0,
+        });
+    gpu.device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: blend_state(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
 }
 
 pub struct Pipes {
@@ -150,7 +175,10 @@ impl Pipes {
     pub fn new(gpu: &Gpu) -> Pipes {
         let d = &gpu.device;
         let layout = |e: &[wgpu::BindGroupLayoutEntry]| {
-            d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: e })
+            d.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: e,
+            })
         };
         let sampler = d.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -162,7 +190,13 @@ impl Pipes {
         let yuv_layout = layout(&[tex_entry(0), tex_entry(1), tex_entry(2), samp_entry(3)]);
         let comp_layout = layout(&[uni_entry(0), tex_entry(1), samp_entry(2)]);
         let pack_layout = layout(&[uni_entry(0), tex_entry(1), samp_entry(2)]);
-        let plugin_layout = layout(&[uni_entry(0), uni_entry(1), tex_entry(2), tex_entry(3), samp_entry(4)]);
+        let plugin_layout = layout(&[
+            uni_entry(0),
+            uni_entry(1),
+            tex_entry(2),
+            tex_entry(3),
+            samp_entry(4),
+        ]);
         let yuv_src = format!("{}{}", shaders::VS, shaders::YUV);
         let comp_src = format!("{}{}", shaders::VS, shaders::COMPOSITE);
         let pack_src = format!("{}{}", shaders::VS, shaders::PACK);
@@ -211,7 +245,15 @@ impl Pipes {
         let fresh = self.plugins.get(p.id()).is_none_or(|(old, _)| *old != hash);
         if fresh {
             let built = match fw_plugins::check(p) {
-                Ok(()) => Ok(pipeline(gpu, &p.wgsl(), &self.plugin_layout, "fw_vs", "fw_fs", RGBA, None)),
+                Ok(()) => Ok(pipeline(
+                    gpu,
+                    &p.wgsl(),
+                    &self.plugin_layout,
+                    "fw_vs",
+                    "fw_fs",
+                    RGBA,
+                    None,
+                )),
                 Err(e) => Err(e),
             };
             match built {
@@ -247,7 +289,10 @@ pub fn pass(
             view: &view,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations {
+                load,
+                store: wgpu::StoreOp::Store,
+            },
         })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
@@ -268,7 +313,10 @@ pub fn clear(enc: &mut wgpu::CommandEncoder, target: &wgpu::Texture, [r, g, b, a
             view: &view,
             depth_slice: None,
             resolve_target: None,
-            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }), store: wgpu::StoreOp::Store },
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                store: wgpu::StoreOp::Store,
+            },
         })],
         depth_stencil_attachment: None,
         timestamp_writes: None,
