@@ -6,7 +6,9 @@ use std::thread::JoinHandle;
 
 /// Path of the ffmpeg binary: `FRAMEWAVE_FFMPEG`, else `ffmpeg` from PATH.
 pub fn ffmpeg_path() -> PathBuf {
-    std::env::var_os("FRAMEWAVE_FFMPEG").map(PathBuf::from).unwrap_or_else(|| "ffmpeg".into())
+    std::env::var_os("FRAMEWAVE_FFMPEG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "ffmpeg".into())
 }
 
 pub fn ffprobe_path() -> PathBuf {
@@ -15,7 +17,11 @@ pub fn ffprobe_path() -> PathBuf {
     }
     let ff = ffmpeg_path();
     match ff.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.join(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }),
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join(if cfg!(windows) {
+            "ffprobe.exe"
+        } else {
+            "ffprobe"
+        }),
         _ => "ffprobe".into(),
     }
 }
@@ -24,7 +30,9 @@ pub fn ffprobe_path() -> PathBuf {
 /// below-normal priority, so long renders don't freeze the PC.
 pub fn command(program: PathBuf) -> Command {
     let mut c = Command::new(program);
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -88,8 +96,16 @@ impl JobSlots {
         static SLOTS: OnceLock<Arc<JobSlots>> = OnceLock::new();
         SLOTS
             .get_or_init(|| {
-                let max = std::env::var("FRAMEWAVE_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(2usize).max(1);
-                Arc::new(JobSlots { max, used: Mutex::new(0), cv: Condvar::new() })
+                let max = std::env::var("FRAMEWAVE_JOBS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(2usize)
+                    .max(1);
+                Arc::new(JobSlots {
+                    max,
+                    used: Mutex::new(0),
+                    cv: Condvar::new(),
+                })
             })
             .clone()
     }

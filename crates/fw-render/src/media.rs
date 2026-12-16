@@ -37,8 +37,20 @@ impl MediaCache {
         }
     }
 
-    fn slot(&mut self, gpu: &Gpu, key: &str, path: &Path, w: u32, h: u32, fps: f64, dur: f64, src_t: f64) -> &mut Slot {
-        let fits = |s: &Slot| s.reader.path() == path && s.reader.width == w && s.reader.height == h;
+    #[allow(clippy::too_many_arguments)]
+    fn slot(
+        &mut self,
+        gpu: &Gpu,
+        key: &str,
+        path: &Path,
+        w: u32,
+        h: u32,
+        fps: f64,
+        dur: f64,
+        src_t: f64,
+    ) -> &mut Slot {
+        let fits =
+            |s: &Slot| s.reader.path() == path && s.reader.width == w && s.reader.height == h;
         if self.slots.get(key).is_some_and(|s| !fits(s)) {
             self.slots.remove(key);
         }
@@ -50,14 +62,21 @@ impl MediaCache {
                 .slots
                 .iter()
                 .find(|(_, s)| {
-                    s.used < frame && fits(s) && src_t >= s.reader.next_t() - 0.001 && src_t < s.reader.next_t() + 0.5
+                    s.used < frame
+                        && fits(s)
+                        && src_t >= s.reader.next_t() - 0.001
+                        && src_t < s.reader.next_t() + 0.5
                 })
                 .map(|(k, _)| k.clone());
             let slot = match steal.and_then(|k| self.slots.remove(&k)) {
                 Some(s) => s,
                 None => Slot {
                     reader: VideoReader::new(path, w, h, fps, dur),
-                    planes: [gpu.texture(w, h, R8), gpu.texture(w / 2, h / 2, R8), gpu.texture(w / 2, h / 2, R8)],
+                    planes: [
+                        gpu.texture(w, h, R8),
+                        gpu.texture(w / 2, h / 2, R8),
+                        gpu.texture(w / 2, h / 2, R8),
+                    ],
                     used: 0,
                 },
             };
@@ -70,7 +89,17 @@ impl MediaCache {
 
     /// Starts a decoder early for a clip that begins soon.
     #[allow(clippy::too_many_arguments)]
-    pub fn prefetch(&mut self, gpu: &Gpu, key: &str, path: &Path, w: u32, h: u32, fps: f64, dur: f64, src_t: f64) {
+    pub fn prefetch(
+        &mut self,
+        gpu: &Gpu,
+        key: &str,
+        path: &Path,
+        w: u32,
+        h: u32,
+        fps: f64,
+        dur: f64,
+        src_t: f64,
+    ) {
         let s = self.slot(gpu, key, path, w, h, fps, dur, src_t);
         let _ = s.reader.prefetch(src_t);
     }
@@ -101,7 +130,12 @@ impl MediaCache {
         let bg = bind_group(
             gpu,
             &pipes.yuv_layout,
-            &[Res::Tex(&s.planes[0]), Res::Tex(&s.planes[1]), Res::Tex(&s.planes[2]), Res::Samp(&pipes.sampler)],
+            &[
+                Res::Tex(&s.planes[0]),
+                Res::Tex(&s.planes[1]),
+                Res::Tex(&s.planes[2]),
+                Res::Samp(&pipes.sampler),
+            ],
         );
         pass(enc, &out, &pipes.yuv, &bg, None);
         Ok(out)
@@ -115,7 +149,7 @@ impl MediaCache {
             return Ok(t.clone());
         }
         let mut f = fw_media::decode_image(path, w, h, 0.0)?;
-        for px in f.data.chunks_exact_mut(4) {
+        for px in f.data.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             if a < 255 {
                 for c in &mut px[..3] {

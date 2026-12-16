@@ -1,0 +1,41 @@
+# Framewave for AI agents
+
+This guide is for Claude, Codex and other agents that edit videos with Framewave, and for agents working on the Framewave code itself.
+
+## Editing videos
+
+Start the MCP server with `framewave mcp`. You can also call the same tools as `framewave <tool> ...` on the command line. Both have the same names and the same arguments.
+
+Work loop:
+
+1. **Start.** `new <project.fw.json> --media a.mp4 b.mp4` sets size and fps from the first video. Use `--preset vertical|square|portrait|uhd` for another shape. For an existing project, run `info` first: it shows one short line per clip, with ids like `c3`, and any problems.
+2. **Edit.** Use the small tools: `split`, `trim`, `cut`, `delete`, `move`, `text`, `effect`, `transition`, `set`, `keyframe`. Use `apply` to send many ops in one step, which is also one undo. `framewave schema ops` lists every op.
+3. **Smart helpers.**
+   - `silence`: cut pauses.
+   - `transcribe`, then `cut-words`: edit by text. Use `--phrase "..."`, `--words 12-15` or `--fillers`.
+   - `captions`: burn in captions.
+   - `reframe`: make it vertical.
+   - `beats` and `beatcut`: cut to music.
+   - `look`: zoom and flash on the beat.
+   - `social`: all of the above in one step.
+4. **Check.** `sheet` returns one image of the whole edit. `frame --at <s>` returns one frame. Look at them before you render.
+5. **Render.** Run `render -o out.mp4`. Add `--scale 0.5` for a quick draft.
+
+Rules that save time:
+
+- Times are seconds on the timeline. `in` is the start inside the source file.
+- `cut` and `silence` close the gap on all tracks, so captions and music stay in sync.
+- Ripple cuts keep the saved transcript in sync. Run `transcribe` once, then cut as often as you want.
+- Every change can be undone with `undo`, including a whole `apply` batch or a whole `social` step.
+- Errors say what to do next. Read them before you retry.
+- `plugins` lists the effects and transitions with their parameters. `plugin-new` creates a new one that works without a rebuild.
+
+## Working on the code
+
+- Rust 2024 workspace. The crates are listed in the README.
+- The CLI and the MCP tools come from one table: the `tools!` macro in `crates/framewave/src/tools.rs`.
+  - A new tool is one `Args` struct and one function. Derive `clap::Args`, `Deserialize` and `JsonSchema` on the struct. Its doc comment becomes the help text and the MCP description, so write it for an agent.
+  - Add the tool with one line in the table.
+- Edits go through `fw_core::Op` and `Editor`. Never change a `Project` by hand inside a tool. Use `Doc::edit` / `Doc::with` / `Doc::cut` so undo and the transcript sync keep working.
+- Checks before a PR: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+  - Tests that need FFmpeg or a GPU skip themselves when they are missing.

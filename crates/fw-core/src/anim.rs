@@ -104,7 +104,9 @@ impl Anim {
         match self {
             Anim::Const(v) => *v,
             Anim::Keys(keys) => {
-                let Some(first) = keys.first() else { return 0.0 };
+                let Some(first) = keys.first() else {
+                    return 0.0;
+                };
                 if t <= first.t {
                     return first.v;
                 }
@@ -154,12 +156,23 @@ impl Anim {
             Anim::Keys(keys) => {
                 let mut out: Vec<Key> = keys
                     .iter()
-                    .map(|k| Key { t: k.t + dt, v: k.v, ease: k.ease })
+                    .map(|k| Key {
+                        t: k.t + dt,
+                        v: k.v,
+                        ease: k.ease,
+                    })
                     .collect();
                 if dt < 0.0 {
                     let v0 = self.at(-dt);
                     out.retain(|k| k.t > 0.0);
-                    out.insert(0, Key { t: 0.0, v: v0, ease: Ease::Linear });
+                    out.insert(
+                        0,
+                        Key {
+                            t: 0.0,
+                            v: v0,
+                            ease: Ease::Linear,
+                        },
+                    );
                 }
                 Anim::Keys(out)
             }
@@ -169,7 +182,11 @@ impl Anim {
     /// Add or replace a key at time `t`, keeping keys sorted.
     pub fn set_key(&mut self, t: f64, v: f64, ease: Ease) {
         let mut keys = match self {
-            Anim::Const(c) => vec![Key { t: 0.0, v: *c, ease: Ease::Linear }],
+            Anim::Const(c) => vec![Key {
+                t: 0.0,
+                v: *c,
+                ease: Ease::Linear,
+            }],
             Anim::Keys(k) => std::mem::take(k),
         };
         if let Some(k) = keys.iter_mut().find(|k| (k.t - t).abs() < 1e-6) {
@@ -198,7 +215,18 @@ mod tests {
     #[test]
     fn const_and_linear() {
         assert_eq!(Anim::Const(2.0).at(5.0), 2.0);
-        let a = Anim::Keys(vec![Key { t: 0.0, v: 0.0, ease: Ease::Linear }, Key { t: 2.0, v: 10.0, ease: Ease::Linear }]);
+        let a = Anim::Keys(vec![
+            Key {
+                t: 0.0,
+                v: 0.0,
+                ease: Ease::Linear,
+            },
+            Key {
+                t: 2.0,
+                v: 10.0,
+                ease: Ease::Linear,
+            },
+        ]);
         assert!((a.at(1.0) - 5.0).abs() < 1e-9);
         assert_eq!(a.at(-1.0), 0.0);
         assert_eq!(a.at(3.0), 10.0);
@@ -206,7 +234,18 @@ mod tests {
 
     #[test]
     fn integral_matches_area() {
-        let a = Anim::Keys(vec![Key { t: 0.0, v: 1.0, ease: Ease::Linear }, Key { t: 2.0, v: 3.0, ease: Ease::Linear }]);
+        let a = Anim::Keys(vec![
+            Key {
+                t: 0.0,
+                v: 1.0,
+                ease: Ease::Linear,
+            },
+            Key {
+                t: 2.0,
+                v: 3.0,
+                ease: Ease::Linear,
+            },
+        ]);
         assert!((a.integral(2.0) - 4.0).abs() < 1e-6);
         assert!((Anim::Const(2.0).integral(1.5) - 3.0).abs() < 1e-12);
     }
@@ -215,13 +254,25 @@ mod tests {
     fn json_forms() {
         let a: Anim = serde_json::from_str("1.5").unwrap();
         assert_eq!(a, Anim::Const(1.5));
-        let b: Anim = serde_json::from_str(r#"[{"t":0,"v":1},{"t":1,"v":2,"ease":"out"}]"#).unwrap();
+        let b: Anim =
+            serde_json::from_str(r#"[{"t":0,"v":1},{"t":1,"v":2,"ease":"out"}]"#).unwrap();
         assert!(b.is_animated());
     }
 
     #[test]
     fn shift_keeps_value_at_cut() {
-        let a = Anim::Keys(vec![Key { t: 0.0, v: 0.0, ease: Ease::Linear }, Key { t: 4.0, v: 4.0, ease: Ease::Linear }]);
+        let a = Anim::Keys(vec![
+            Key {
+                t: 0.0,
+                v: 0.0,
+                ease: Ease::Linear,
+            },
+            Key {
+                t: 4.0,
+                v: 4.0,
+                ease: Ease::Linear,
+            },
+        ]);
         let s = a.shifted(-1.0);
         assert!((s.at(0.0) - 1.0).abs() < 1e-9);
         assert!((s.at(3.0) - 4.0).abs() < 1e-9);
@@ -229,7 +280,14 @@ mod tests {
 
     #[test]
     fn eases_hit_endpoints() {
-        for e in [Ease::Linear, Ease::In, Ease::Out, Ease::InOut, Ease::Back, Ease::Expo] {
+        for e in [
+            Ease::Linear,
+            Ease::In,
+            Ease::Out,
+            Ease::InOut,
+            Ease::Back,
+            Ease::Expo,
+        ] {
             assert!(e.apply(0.0).abs() < 1e-3, "{e:?}");
             assert!((e.apply(1.0) - 1.0).abs() < 1e-3, "{e:?}");
         }

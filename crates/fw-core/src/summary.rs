@@ -31,7 +31,10 @@ pub fn summary(p: &Project) -> String {
         for c in &t.clips {
             let what = match c.kind() {
                 ClipKind::Media => c.src.clone().unwrap_or_default(),
-                ClipKind::Text => format!("text \"{}\"", c.text.as_ref().map(|x| x.content.as_str()).unwrap_or("")),
+                ClipKind::Text => format!(
+                    "text \"{}\"",
+                    c.text.as_ref().map(|x| x.content.as_str()).unwrap_or("")
+                ),
                 ClipKind::Color => format!("color {}", c.color.clone().unwrap_or_default()),
                 ClipKind::Adjust => "adjustment".into(),
             };
@@ -61,7 +64,11 @@ pub fn summary(p: &Project) -> String {
         }
     }
     if !p.markers.is_empty() {
-        let ms: Vec<String> = p.markers.iter().map(|m| format!("{:.2} {}", m.t, m.label)).collect();
+        let ms: Vec<String> = p
+            .markers
+            .iter()
+            .map(|m| format!("{:.2} {}", m.t, m.label))
+            .collect();
         let _ = writeln!(out, "markers: {}", ms.join(" | "));
     }
     out

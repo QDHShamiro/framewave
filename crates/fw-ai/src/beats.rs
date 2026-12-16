@@ -42,7 +42,11 @@ impl Beats {
 
     /// Nearest beat to `t`, if one is within `tol` seconds.
     pub fn snap(&self, t: f64, tol: f64) -> Option<f64> {
-        self.beats.iter().copied().min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).filter(|b| (b - t).abs() <= tol)
+        self.beats
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
+            .filter(|b| (b - t).abs() <= tol)
     }
 }
 
@@ -56,7 +60,9 @@ fn onset_curve(samples: &[f32]) -> (Vec<f64>, Vec<f64>) {
         return (vec![], vec![]);
     }
     let fft: Arc<dyn rustfft::Fft<f32>> = FftPlanner::new().plan_fft_forward(N);
-    let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos()).collect();
+    let window: Vec<f32> = (0..N)
+        .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / N as f32).cos())
+        .collect();
     let frames = (samples.len() - N) / HOP + 1;
     let mut prev = vec![0f32; N / 2];
     let mut flux = Vec::with_capacity(frames);
@@ -81,8 +87,14 @@ fn onset_curve(samples: &[f32]) -> (Vec<f64>, Vec<f64>) {
     // Remove the slowly changing part so only hits remain, then normalise.
     let w = (frame_rate() * 0.25) as usize;
     let local: Vec<f64> = moving_avg(&flux, w);
-    let mut on: Vec<f64> = flux.iter().zip(&local).map(|(f, l)| (f - l).max(0.0)).collect();
-    let sd = (on.iter().map(|v| v * v).sum::<f64>() / on.len().max(1) as f64).sqrt().max(1e-9);
+    let mut on: Vec<f64> = flux
+        .iter()
+        .zip(&local)
+        .map(|(f, l)| (f - l).max(0.0))
+        .collect();
+    let sd = (on.iter().map(|v| v * v).sum::<f64>() / on.len().max(1) as f64)
+        .sqrt()
+        .max(1e-9);
     on.iter_mut().for_each(|v| *v /= sd);
     (on, energy)
 }
@@ -106,17 +118,35 @@ fn tempo(on: &[f64]) -> f64 {
     let fr = frame_rate();
     let (lo, hi) = ((fr * 60.0 / 200.0) as usize, (fr * 60.0 / 60.0) as usize);
     let score = |lag: usize| -> f64 {
-        let ac: f64 = on.iter().zip(&on[lag.min(on.len())..]).map(|(a, b)| a * b).sum();
+        let ac: f64 = on
+            .iter()
+            .zip(&on[lag.min(on.len())..])
+            .map(|(a, b)| a * b)
+            .sum();
         let bpm = 60.0 * fr / lag as f64;
         let prior = (-0.5 * ((bpm / 120.0).log2() / 0.9).powi(2)).exp();
         ac * prior
     };
-    let scores: Vec<f64> = (0..=hi + 1).map(|l| if l >= lo && l < on.len() { score(l) } else { 0.0 }).collect();
-    let best = (lo..=hi).max_by(|a, b| scores[*a].total_cmp(&scores[*b])).unwrap_or(lo + 1);
+    let scores: Vec<f64> = (0..=hi + 1)
+        .map(|l| {
+            if l >= lo && l < on.len() {
+                score(l)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let best = (lo..=hi)
+        .max_by(|a, b| scores[*a].total_cmp(&scores[*b]))
+        .unwrap_or(lo + 1);
     // Parabolic refinement between neighbouring lags.
     let (a, b, c) = (scores[best - 1], scores[best], scores[best + 1]);
     let d = a - 2.0 * b + c;
-    let off = if d.abs() > 1e-12 { (0.5 * (a - c) / d).clamp(-0.5, 0.5) } else { 0.0 };
+    let off = if d.abs() > 1e-12 {
+        (0.5 * (a - c) / d).clamp(-0.5, 0.5)
+    } else {
+        0.0
+    };
     best as f64 + off
 }
 
@@ -130,12 +160,16 @@ fn track(on: &[f64], period: f64) -> Vec<usize> {
     let mut score = vec![0f64; n];
     let mut back = vec![usize::MAX; n];
     for t in 0..n {
-        let (lo, hi) = ((t as f64 - 2.0 * period).max(0.0) as usize, (t as f64 - period / 2.0).floor());
+        let (lo, hi) = (
+            (t as f64 - 2.0 * period).max(0.0) as usize,
+            (t as f64 - period / 2.0).floor(),
+        );
         let mut best = (0.0, usize::MAX);
         if hi >= 0.0 {
-            for p in lo..=(hi as usize).min(t.saturating_sub(1)) {
+            let last = (hi as usize).min(t.saturating_sub(1));
+            for (p, &sp) in score.iter().enumerate().take(last + 1).skip(lo) {
                 let gap = (t - p) as f64 / period;
-                let s = score[p] - tight * gap.ln().powi(2);
+                let s = sp - tight * gap.ln().powi(2);
                 if best.1 == usize::MAX || s > best.0 {
                     best = (s, p);
                 }
@@ -145,7 +179,9 @@ fn track(on: &[f64], period: f64) -> Vec<usize> {
         back[t] = best.1;
     }
     let tail = (n as f64 - period).max(0.0) as usize;
-    let mut t = (tail..n).max_by(|a, b| score[*a].total_cmp(&score[*b])).unwrap_or(n - 1);
+    let mut t = (tail..n)
+        .max_by(|a, b| score[*a].total_cmp(&score[*b]))
+        .unwrap_or(n - 1);
     let mut out = vec![t];
     while back[t] != usize::MAX {
         t = back[t];
@@ -153,7 +189,11 @@ fn track(on: &[f64], period: f64) -> Vec<usize> {
     }
     out.reverse();
     // Leading beats picked from silence are not beats.
-    let strong = |b: usize| on[b.saturating_sub(1)..=(b + 1).min(n - 1)].iter().any(|v| *v > 0.3);
+    let strong = |b: usize| {
+        on[b.saturating_sub(1)..=(b + 1).min(n - 1)]
+            .iter()
+            .any(|v| *v > 0.3)
+    };
     let first = out.iter().position(|&b| strong(b)).unwrap_or(0);
     out.split_off(first)
 }
@@ -187,7 +227,14 @@ fn drops(energy: &[f64], beats: &[f64]) -> Vec<f64> {
         out.push(t);
     }
     out.into_iter()
-        .map(|t| beats.iter().copied().min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs())).filter(|b| (b - t).abs() < 0.4).unwrap_or(t))
+        .map(|t| {
+            beats
+                .iter()
+                .copied()
+                .min_by(|a, b| (a - t).abs().total_cmp(&(b - t).abs()))
+                .filter(|b| (b - t).abs() < 0.4)
+                .unwrap_or(t)
+        })
         .map(crate::round)
         .collect()
 }
@@ -208,7 +255,9 @@ pub fn analyze(samples: &[f32]) -> Beats {
         .map(|&b| {
             let lo = b.saturating_sub(1);
             let hi = (b + 1).min(on.len() - 1);
-            let m = (lo..=hi).max_by(|x, y| on[*x].total_cmp(&on[*y])).unwrap_or(b);
+            let m = (lo..=hi)
+                .max_by(|x, y| on[*x].total_cmp(&on[*y]))
+                .unwrap_or(b);
             crate::round((m as f64 * HOP as f64 + N as f64 / 2.0) / RATE as f64)
         })
         .collect();
@@ -220,18 +269,36 @@ pub fn analyze(samples: &[f32]) -> Beats {
     };
     let phase = (0..4)
         .max_by(|a, b| {
-            let s = |p: usize| idx.iter().skip(p).step_by(4).map(|&i| on[i] + energy[i] * 4.0).sum::<f64>();
+            let s = |p: usize| {
+                idx.iter()
+                    .skip(p)
+                    .step_by(4)
+                    .map(|&i| on[i] + energy[i] * 4.0)
+                    .sum::<f64>()
+            };
             s(*a).total_cmp(&s(*b))
         })
         .unwrap_or(0);
     let downbeats = beats.iter().copied().skip(phase).step_by(4).collect();
     let thresh = 1.5;
     let onsets = (2..on.len().saturating_sub(2))
-        .filter(|&i| on[i] > thresh && on[i] >= on[i - 1] && on[i] >= on[i + 1] && on[i] > on[i - 2] && on[i] > on[i + 2])
+        .filter(|&i| {
+            on[i] > thresh
+                && on[i] >= on[i - 1]
+                && on[i] >= on[i + 1]
+                && on[i] > on[i - 2]
+                && on[i] > on[i + 2]
+        })
         .map(|i| crate::round(i as f64 * HOP as f64 / RATE as f64))
         .collect();
     let drops = drops(&energy, &beats);
-    Beats { bpm: (bpm * 10.0).round() / 10.0, beats, downbeats, drops, onsets }
+    Beats {
+        bpm: (bpm * 10.0).round() / 10.0,
+        beats,
+        downbeats,
+        drops,
+        onsets,
+    }
 }
 
 #[cfg(test)]
@@ -273,9 +340,18 @@ mod tests {
             assert!((b.bpm - bpm).abs() < 1.5, "want {bpm}, got {}", b.bpm);
             let step = 60.0 / bpm;
             for w in b.beats.windows(2) {
-                assert!(((w[1] - w[0]) - step).abs() < 0.04, "{bpm}: gap {}", w[1] - w[0]);
+                assert!(
+                    ((w[1] - w[0]) - step).abs() < 0.04,
+                    "{bpm}: gap {}",
+                    w[1] - w[0]
+                );
             }
-            assert!((b.beats[0] - 0.25).abs() < 0.04, "{bpm}: first beat {} {:?}", b.beats[0], &b.beats[..4]);
+            assert!(
+                (b.beats[0] - 0.25).abs() < 0.04,
+                "{bpm}: first beat {} {:?}",
+                b.beats[0],
+                &b.beats[..4]
+            );
             assert!(b.beats.len() as f64 > 19.0 / step);
         }
     }

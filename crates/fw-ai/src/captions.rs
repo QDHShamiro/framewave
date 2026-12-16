@@ -69,7 +69,10 @@ pub fn group(words: &[Word], max_words: usize, max_chars: usize) -> Vec<(usize, 
     let mut start = 0;
     for i in 0..words.len() {
         let n = i - start + 1;
-        let chars: usize = words[start..=i].iter().map(|w| w.text.chars().count() + 1).sum();
+        let chars: usize = words[start..=i]
+            .iter()
+            .map(|w| w.text.chars().count() + 1)
+            .sum();
         let next = words.get(i + 1);
         let pause = next.is_some_and(|w| w.start - words[i].end > 0.35);
         let punct = words[i].text.ends_with(['.', ',', '?', '!', ':', ';']);
@@ -84,15 +87,29 @@ pub fn group(words: &[Word], max_words: usize, max_chars: usize) -> Vec<(usize, 
 
 /// Ops that add a caption track with one text clip per group.
 pub fn caption_ops(project: &Project, words: &[Word], style: &CaptionStyle) -> Vec<Op> {
-    let (w, h) = (project.settings.width as f64, project.settings.height as f64);
+    let (w, h) = (
+        project.settings.width as f64,
+        project.settings.height as f64,
+    );
     let vertical = h > w;
-    let size = if style.size > 0.0 { style.size } else { h * if vertical { 0.065 } else { 0.055 } };
+    let size = if style.size > 0.0 {
+        style.size
+    } else {
+        h * if vertical { 0.065 } else { 0.055 }
+    };
     let y = style.y.unwrap_or(h * if vertical { 0.17 } else { 0.32 });
     let track = project.next_track_id(TrackKind::Video);
-    let mut ops = vec![Op::AddTrack { kind: TrackKind::Video, id: Some(track.clone()), index: None }];
+    let mut ops = vec![Op::AddTrack {
+        kind: TrackKind::Video,
+        id: Some(track.clone()),
+        index: None,
+    }];
     let groups = group(words, style.max_words, style.max_chars);
+    let content_end = project.duration();
+    let mut prev_end = 0.0_f64;
     for (gi, &(a, b)) in groups.iter().enumerate() {
-        let start = words[a].start;
+        // Whisper word times can overlap; captions never do.
+        let start = words[a].start.max(prev_end);
         let next = groups.get(gi + 1).map(|g| words[g.0].start);
         let natural = words[b].end + 0.25;
         let end = match next {
@@ -100,9 +117,21 @@ pub fn caption_ops(project: &Project, words: &[Word], style: &CaptionStyle) -> V
             Some(n) => natural.min(n),
             None => natural,
         };
-        let content = words[a..=b].iter().map(|w| w.text.trim()).collect::<Vec<_>>().join(" ");
+        let content = words[a..=b]
+            .iter()
+            .map(|w| w.text.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
         let content = content.trim_end_matches([',', '.', ';', ':']).to_string();
-        let mut clip = Clip::new(crate::round(start), crate::round((end - start).max(0.1)));
+        // Never past the end of the video under the captions.
+        let end = if content_end > start + 0.1 {
+            end.min(content_end)
+        } else {
+            end
+        };
+        let end = end.max(start + 0.1);
+        prev_end = end;
+        let mut clip = Clip::new(crate::round(start), crate::round(end - start));
         clip.text = Some(TextStyle {
             font: style.font.clone(),
             size,
@@ -117,12 +146,23 @@ pub fn caption_ops(project: &Project, words: &[Word], style: &CaptionStyle) -> V
         clip.transform.y = Anim::Const(y.round());
         if style.pop {
             clip.transform.scale = Anim::Keys(vec![
-                Key { t: 0.0, v: 0.72, ease: Ease::Back },
-                Key { t: 0.14, v: 1.0, ease: Ease::Linear },
+                Key {
+                    t: 0.0,
+                    v: 0.72,
+                    ease: Ease::Back,
+                },
+                Key {
+                    t: 0.14,
+                    v: 1.0,
+                    ease: Ease::Linear,
+                },
             ]);
         }
         clip.name = Some("caption".into());
-        ops.push(Op::AddClip { track: track.clone(), clip });
+        ops.push(Op::AddClip {
+            track: track.clone(),
+            clip,
+        });
     }
     ops
 }
@@ -134,7 +174,11 @@ mod tests {
     fn words(s: &str) -> Vec<Word> {
         s.split(' ')
             .enumerate()
-            .map(|(i, t)| Word { text: t.into(), start: i as f64 * 0.3, end: i as f64 * 0.3 + 0.25 })
+            .map(|(i, t)| Word {
+                text: t.into(),
+                start: i as f64 * 0.3,
+                end: i as f64 * 0.3 + 0.25,
+            })
             .collect()
     }
 
@@ -149,7 +193,11 @@ mod tests {
     #[test]
     fn ops_cover_speech_without_gaps() {
         let p = Project::with_size(1080, 1920, 30.0);
-        let ops = caption_ops(&p, &words("one two three four five six"), &CaptionStyle::default());
+        let ops = caption_ops(
+            &p,
+            &words("one two three four five six"),
+            &CaptionStyle::default(),
+        );
         assert_eq!(ops.len(), 3);
         let clips: Vec<&Clip> = ops
             .iter()
@@ -162,6 +210,10 @@ mod tests {
         assert_eq!(clips[0].text.as_ref().unwrap().content, "one two three");
         let mut ed = fw_core::Editor::new(p);
         ed.edit(&ops).unwrap();
-        assert!(fw_core::validate(ed.project()).iter().all(|i| i.level != fw_core::Level::Error));
+        assert!(
+            fw_core::validate(ed.project())
+                .iter()
+                .all(|i| i.level != fw_core::Level::Error)
+        );
     }
 }

@@ -25,7 +25,12 @@ pub struct ExportOptions {
 
 impl Default for ExportOptions {
     fn default() -> Self {
-        ExportOptions { encode: EncodeOptions::default(), from: 0.0, to: None, scale: 1.0 }
+        ExportOptions {
+            encode: EncodeOptions::default(),
+            from: 0.0,
+            to: None,
+            scale: 1.0,
+        }
     }
 }
 
@@ -79,7 +84,10 @@ pub fn export(
     }
     let started = Instant::now();
     let fps = project.settings.fps;
-    let end = opts.to.unwrap_or_else(|| project.duration()).min(project.duration());
+    let end = opts
+        .to
+        .unwrap_or_else(|| project.duration())
+        .min(project.duration());
     let from = opts.from.clamp(0.0, end);
     let total = ((end - from) * fps).round().max(0.0) as u64;
     if total == 0 {
@@ -88,7 +96,11 @@ pub fn export(
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("mp4").to_ascii_lowercase();
+    let ext = out
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("mp4")
+        .to_ascii_lowercase();
     let webm = ext == "webm";
     let video_tmp = tmp_name(out, "video", if webm { "webm" } else { "mkv" });
     let audio_tmp = tmp_name(out, "audio", if webm { "opus" } else { "m4a" });
@@ -101,23 +113,34 @@ pub fn export(
         mixer.set_end(end);
         let cancel = cancel.clone();
         let path = audio_tmp.clone();
-        std::thread::Builder::new().name("fw-audio".into()).spawn(move || mixer.mixdown(&path, &|| cancel.load(Ordering::Relaxed)))?
+        std::thread::Builder::new()
+            .name("fw-audio".into())
+            .spawn(move || mixer.mixdown(&path, &|| cancel.load(Ordering::Relaxed)))?
     };
 
-    let mut renderer = Renderer::new(base, RenderOptions { scale: opts.scale, proxies: false, lookahead: 1.0 })?;
+    let mut renderer = Renderer::new(
+        base,
+        RenderOptions {
+            scale: opts.scale,
+            proxies: false,
+            lookahead: 1.0,
+        },
+    )?;
     let (w, h) = renderer.canvas_size(project);
     let mut enc_opts = opts.encode.clone();
     enc_opts.audio = None;
     let encoder = Encoder::spawn(&video_tmp, w, h, fps, &enc_opts)?;
     let encoder_name = encoder.encoder.clone();
     let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(4);
-    let writer = std::thread::Builder::new().name("fw-encode".into()).spawn(move || -> Result<PathBuf> {
-        let mut encoder = encoder;
-        for frame in rx {
-            encoder.write_frame(&frame)?;
-        }
-        encoder.finish()
-    })?;
+    let writer = std::thread::Builder::new().name("fw-encode".into()).spawn(
+        move || -> Result<PathBuf> {
+            let mut encoder = encoder;
+            for frame in rx {
+                encoder.write_frame(&frame)?;
+            }
+            encoder.finish()
+        },
+    )?;
 
     let mut result = Ok(());
     for k in 0..total {
@@ -142,8 +165,12 @@ pub fn export(
     if result.is_err() {
         cancel.store(true, Ordering::Relaxed);
     }
-    let video = writer.join().map_err(|_| anyhow::anyhow!("encoder thread crashed"))?;
-    let audio = audio_job.join().map_err(|_| anyhow::anyhow!("audio thread crashed"))?;
+    let video = writer
+        .join()
+        .map_err(|_| anyhow::anyhow!("encoder thread crashed"))?;
+    let audio = audio_job
+        .join()
+        .map_err(|_| anyhow::anyhow!("audio thread crashed"))?;
     result?;
     let video = video?;
     let audio = audio.context("audio mix failed")?;
@@ -152,7 +179,9 @@ pub fn export(
     let mut cmd = proc::ffmpeg();
     cmd.arg("-y").arg("-i").arg(&video);
     if let Some(a) = &audio {
-        cmd.arg("-i").arg(a).args(["-map", "0:v:0", "-map", "1:a:0", "-shortest"]);
+        cmd.arg("-i")
+            .arg(a)
+            .args(["-map", "0:v:0", "-map", "1:a:0", "-shortest"]);
     }
     cmd.args(["-c", "copy"]);
     if matches!(ext.as_str(), "mp4" | "mov" | "m4v") {
@@ -160,7 +189,10 @@ pub fn export(
     }
     let o = cmd.arg(out).output().context("cannot start ffmpeg")?;
     if !o.status.success() {
-        bail!("final mux failed: {}", String::from_utf8_lossy(&o.stderr).trim());
+        bail!(
+            "final mux failed: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        );
     }
     let secs = started.elapsed().as_secs_f64();
     let duration = end - from;

@@ -20,18 +20,41 @@ pub fn decode_mono(path: &Path, rate: u32, from: f64, len: Option<f64>) -> Resul
         cmd.args(["-t", &proc::ts(l)]);
     }
     cmd.arg("-i").arg(path);
-    cmd.args(["-vn", "-ac", "1", "-ar", &rate.to_string(), "-f", "f32le", "-"]);
+    cmd.args([
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        &rate.to_string(),
+        "-f",
+        "f32le",
+        "-",
+    ]);
     let out = cmd.output().context("cannot start ffmpeg")?;
     if !out.status.success() && out.stdout.is_empty() {
-        bail!("cannot read audio of {}: {}", path.display(), String::from_utf8_lossy(&out.stderr).trim());
+        bail!(
+            "cannot read audio of {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
     }
-    Ok(out.stdout.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+    Ok(out
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect())
 }
 
 /// Resolves a clip `src` against the project folder.
 pub fn resolve(base: &Path, src: &str) -> PathBuf {
     let p = Path::new(src);
-    if p.is_absolute() { p.to_path_buf() } else { base.join(p) }
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    }
 }
 
 /// Streams stereo f32 samples of one file from a start time.
@@ -51,11 +74,27 @@ impl Source {
             cmd.args(["-ss", &proc::ts(start)]);
         }
         cmd.arg("-i").arg(path);
-        cmd.args(["-vn", "-sn", "-ac", "2", "-ar", &rate.to_string(), "-f", "f32le", "-"]);
+        cmd.args([
+            "-vn",
+            "-sn",
+            "-ac",
+            "2",
+            "-ar",
+            &rate.to_string(),
+            "-f",
+            "f32le",
+            "-",
+        ]);
         cmd.stderr(Stdio::null());
         let mut child = cmd.spawn().context("cannot start ffmpeg")?;
         let out = child.stdout.take().context("no stdout")?;
-        Ok(Source { child, out, buf: Vec::new(), base: 0, eof: false })
+        Ok(Source {
+            child,
+            out,
+            buf: Vec::new(),
+            base: 0,
+            eof: false,
+        })
     }
 
     /// Stereo sample at fractional frame position `pos` (linear interpolation).
@@ -79,7 +118,13 @@ impl Source {
                 Ok(0) | Err(_) => self.eof = true,
                 Ok(n) => {
                     let n = n - n % 4;
-                    self.buf.extend(raw[..n].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+                    self.buf.extend(
+                        raw[..n]
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| f32::from_le_bytes(*b)),
+                    );
                     // An odd trailing byte count is rare; ffmpeg writes whole samples.
                 }
             }
@@ -140,11 +185,22 @@ impl Mixer {
                 if !info.has_audio {
                     continue;
                 }
-                voices.push(Voice { clip: c.clone(), path, src: None, pos: 0.0, done: false });
+                voices.push(Voice {
+                    clip: c.clone(),
+                    path,
+                    src: None,
+                    pos: 0.0,
+                    done: false,
+                });
             }
         }
         voices.sort_by(|a, b| a.clip.start.total_cmp(&b.clip.start));
-        Ok(Mixer { rate, voices, cursor: 0, duration: project.duration() })
+        Ok(Mixer {
+            rate,
+            voices,
+            cursor: 0,
+            duration: project.duration(),
+        })
     }
 
     /// Continues mixing from timeline time `t`.
@@ -237,9 +293,25 @@ impl Mixer {
             return Ok(None);
         }
         let mut cmd = proc::ffmpeg();
-        cmd.args(["-y", "-f", "f32le", "-ar", &self.rate.to_string(), "-ac", "2", "-i", "-"]);
-        let opus = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("opus"));
-        let codec: &[&str] = if opus { &["-c:a", "libopus", "-b:a", "160k"] } else { &["-c:a", "aac", "-b:a", "192k"] };
+        cmd.args([
+            "-y",
+            "-f",
+            "f32le",
+            "-ar",
+            &self.rate.to_string(),
+            "-ac",
+            "2",
+            "-i",
+            "-",
+        ]);
+        let opus = out
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("opus"));
+        let codec: &[&str] = if opus {
+            &["-c:a", "libopus", "-b:a", "160k"]
+        } else {
+            &["-c:a", "aac", "-b:a", "192k"]
+        };
         cmd.args(codec).arg(out);
         cmd.stdin(Stdio::piped());
         let mut child = cmd.spawn().context("cannot start ffmpeg")?;

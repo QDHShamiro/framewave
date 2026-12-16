@@ -11,6 +11,9 @@ use crate::model::{Clip, EffectRef, Project, Track, TrackKind, TransitionRef};
 /// the MCP server and the app, so people and AI agents edit the same way.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case")]
+// Ops are short-lived and mostly built from JSON; boxing the big clip
+// variants would only make them harder to write.
+#[allow(clippy::large_enum_variant)]
 pub enum Op {
     /// Add a track. `index` 0 = bottom.
     AddTrack {
@@ -21,11 +24,19 @@ pub enum Op {
         index: Option<usize>,
     },
     /// Put a clip on a track. Missing fields use defaults; `id` is generated.
-    AddClip { track: String, clip: Clip },
+    AddClip {
+        track: String,
+        clip: Clip,
+    },
     /// Cut a clip in two at timeline time `at`.
-    Split { clip: String, at: f64 },
+    Split {
+        clip: String,
+        at: f64,
+    },
     /// Cut every clip that crosses timeline time `at` (all tracks).
-    SplitAll { at: f64 },
+    SplitAll {
+        at: f64,
+    },
     /// Change where a clip starts and/or ends on the timeline; the source
     /// in-point follows so the picture stays in place.
     Trim {
@@ -98,7 +109,9 @@ pub enum Op {
         #[serde(default)]
         params: BTreeMap<String, f64>,
     },
-    RemoveTransition { clip: String },
+    RemoveTransition {
+        clip: String,
+    },
     /// Canvas size, frame rate or background colour.
     SetSettings {
         #[serde(default)]
@@ -177,7 +190,14 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             if p.track(&id).is_some() {
                 bail!("track {id} already exists");
             }
-            let t = Track { id: id.clone(), kind: *kind, name: None, muted: false, hidden: false, clips: vec![] };
+            let t = Track {
+                id: id.clone(),
+                kind: *kind,
+                name: None,
+                muted: false,
+                hidden: false,
+                clips: vec![],
+            };
             let at = index.unwrap_or(p.tracks.len()).min(p.tracks.len());
             p.tracks.insert(at, t);
             a.created.push(id);
@@ -190,7 +210,9 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             if c.id.is_empty() || p.find_clip(&c.id).is_some() {
                 c.id = p.next_clip_id();
             }
-            let t = p.track_mut(track).ok_or_else(|| anyhow!("no track {track}"))?;
+            let t = p
+                .track_mut(track)
+                .ok_or_else(|| anyhow!("no track {track}"))?;
             let id = c.id.clone();
             insert_sorted(t, c);
             a.created.push(id);
@@ -249,7 +271,11 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             let mut c = p.tracks[ti].clips.remove(ci);
             c.start = start.max(0.0);
             let target = match track {
-                Some(tid) => p.tracks.iter().position(|t| &t.id == tid).ok_or_else(|| anyhow!("no track {tid}"))?,
+                Some(tid) => p
+                    .tracks
+                    .iter()
+                    .position(|t| &t.id == tid)
+                    .ok_or_else(|| anyhow!("no track {tid}"))?,
                 None => ti,
             };
             insert_sorted(&mut p.tracks[target], c);
@@ -265,31 +291,55 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             }
             a.removed.push(c.id);
         }
-        Op::DeleteRange { from, to, tracks, ripple } => {
+        Op::DeleteRange {
+            from,
+            to,
+            tracks,
+            ripple,
+        } => {
             a.merge(delete_range(p, *from, *to, tracks.as_deref(), *ripple)?);
         }
         Op::Set { clip, path, value } => {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
             let mut v = serde_json::to_value(&*c)?;
             set_path(&mut v, path, value.clone())?;
-            let mut new: Clip = serde_json::from_value(v).with_context(|| format!("value for {path} has the wrong type"))?;
+            let mut new: Clip = serde_json::from_value(v)
+                .with_context(|| format!("value for {path} has the wrong type"))?;
             new.id = c.id.clone();
             *c = new;
             a.changed.push(clip.clone());
             resort(p, clip);
         }
-        Op::Keyframe { clip, path, t, v, ease } => {
+        Op::Keyframe {
+            clip,
+            path,
+            t,
+            v,
+            ease,
+        } => {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
             let anim = anim_at_path(c, path)?;
             anim.set_key(*t, *v, *ease);
             a.changed.push(clip.clone());
         }
-        Op::AddEffect { clip, plugin, params } => {
+        Op::AddEffect {
+            clip,
+            plugin,
+            params,
+        } => {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
-            c.effects.push(EffectRef { plugin: plugin.clone(), params: params.clone(), disabled: false });
+            c.effects.push(EffectRef {
+                plugin: plugin.clone(),
+                params: params.clone(),
+                disabled: false,
+            });
             a.changed.push(clip.clone());
         }
-        Op::RemoveEffect { clip, index, plugin } => {
+        Op::RemoveEffect {
+            clip,
+            index,
+            plugin,
+        } => {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
             match (index, plugin) {
                 (Some(i), _) if *i < c.effects.len() => {
@@ -300,12 +350,21 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             }
             a.changed.push(clip.clone());
         }
-        Op::SetTransition { clip, plugin, duration, params } => {
+        Op::SetTransition {
+            clip,
+            plugin,
+            duration,
+            params,
+        } => {
             if *duration <= 0.0 {
                 bail!("transition duration must be > 0");
             }
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
-            c.transition = Some(TransitionRef { plugin: plugin.clone(), duration: *duration, params: params.clone() });
+            c.transition = Some(TransitionRef {
+                plugin: plugin.clone(),
+                duration: *duration,
+                params: params.clone(),
+            });
             a.changed.push(clip.clone());
         }
         Op::RemoveTransition { clip } => {
@@ -313,7 +372,12 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             c.transition = None;
             a.changed.push(clip.clone());
         }
-        Op::SetSettings { width, height, fps, background } => {
+        Op::SetSettings {
+            width,
+            height,
+            fps,
+            background,
+        } => {
             let s = &mut p.settings;
             if let Some(w) = width {
                 s.width = even(*w);
@@ -333,7 +397,10 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             a.changed.push("settings".into());
         }
         Op::AddMarker { t, label } => {
-            p.markers.push(crate::model::Marker { t: *t, label: label.clone() });
+            p.markers.push(crate::model::Marker {
+                t: *t,
+                label: label.clone(),
+            });
             p.markers.sort_by(|a, b| a.t.total_cmp(&b.t));
             a.changed.push("markers".into());
         }
@@ -356,7 +423,9 @@ fn insert_sorted(t: &mut Track, c: Clip) {
 
 fn resort(p: &mut Project, clip: &str) {
     if let Some((ti, _)) = p.find_clip(clip) {
-        p.tracks[ti].clips.sort_by(|a, b| a.start.total_cmp(&b.start));
+        p.tracks[ti]
+            .clips
+            .sort_by(|a, b| a.start.total_cmp(&b.start));
     }
 }
 
@@ -401,7 +470,13 @@ pub fn split(p: &mut Project, id: &str, at: f64) -> Result<Option<String>> {
 }
 
 /// Removes [from, to) from the chosen tracks, splitting clips at the edges.
-pub fn delete_range(p: &mut Project, from: f64, to: f64, tracks: Option<&[String]>, ripple: bool) -> Result<Applied> {
+pub fn delete_range(
+    p: &mut Project,
+    from: f64,
+    to: f64,
+    tracks: Option<&[String]>,
+    ripple: bool,
+) -> Result<Applied> {
     if to <= from + EPS {
         bail!("range end must be after its start");
     }
@@ -424,17 +499,17 @@ pub fn delete_range(p: &mut Project, from: f64, to: f64, tracks: Option<&[String
                 continue;
             }
             let mut middle = id.clone();
-            if start < from - EPS {
-                if let Some(r) = split(p, &id, from)? {
-                    a.created.push(r.clone());
-                    middle = r;
-                }
+            if start < from - EPS
+                && let Some(r) = split(p, &id, from)?
+            {
+                a.created.push(r.clone());
+                middle = r;
             }
             let mid_end = p.clip(&middle).unwrap().end();
-            if mid_end > to + EPS {
-                if let Some(r) = split(p, &middle, to)? {
-                    a.created.push(r);
-                }
+            if mid_end > to + EPS
+                && let Some(r) = split(p, &middle, to)?
+            {
+                a.created.push(r);
             }
             let (t2, c2) = p.find_clip(&middle).unwrap();
             let removed = p.tracks[t2].clips.remove(c2);
@@ -443,7 +518,11 @@ pub fn delete_range(p: &mut Project, from: f64, to: f64, tracks: Option<&[String
         }
         if ripple {
             let gap = to - from;
-            for c in p.tracks[ti].clips.iter_mut().filter(|c| c.start >= to - EPS) {
+            for c in p.tracks[ti]
+                .clips
+                .iter_mut()
+                .filter(|c| c.start >= to - EPS)
+            {
                 c.start -= gap;
                 a.changed.push(c.id.clone());
             }
@@ -461,7 +540,11 @@ pub fn delete_range(p: &mut Project, from: f64, to: f64, tracks: Option<&[String
 
 /// Removes many ranges at once (silence cut, text cut). Ranges may be unsorted
 /// or overlap; they are merged and applied from the end so times stay valid.
-pub fn delete_ranges(p: &mut Project, ranges: &[(f64, f64)], tracks: Option<&[String]>) -> Result<Applied> {
+pub fn delete_ranges(
+    p: &mut Project,
+    ranges: &[(f64, f64)],
+    tracks: Option<&[String]>,
+) -> Result<Applied> {
     let mut rs: Vec<(f64, f64)> = ranges.iter().copied().filter(|(a, b)| b > a).collect();
     rs.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut merged: Vec<(f64, f64)> = Vec::new();
@@ -484,9 +567,13 @@ fn set_path(root: &mut serde_json::Value, path: &str, value: serde_json::Value) 
     for (i, part) in parts.iter().enumerate() {
         let last = i == parts.len() - 1;
         if let Ok(idx) = part.parse::<usize>() {
-            let arr = cur.as_array_mut().ok_or_else(|| anyhow!("{path}: {part} is not a list index here"))?;
+            let arr = cur
+                .as_array_mut()
+                .ok_or_else(|| anyhow!("{path}: {part} is not a list index here"))?;
             let len = arr.len();
-            let slot = arr.get_mut(idx).ok_or_else(|| anyhow!("{path}: index {idx} out of range (len {len})"))?;
+            let slot = arr
+                .get_mut(idx)
+                .ok_or_else(|| anyhow!("{path}: index {idx} out of range (len {len})"))?;
             if last {
                 *slot = value;
                 return Ok(());
@@ -496,12 +583,16 @@ fn set_path(root: &mut serde_json::Value, path: &str, value: serde_json::Value) 
             if cur.is_null() {
                 *cur = serde_json::Value::Object(Default::default());
             }
-            let obj = cur.as_object_mut().ok_or_else(|| anyhow!("{path}: {part} has no fields"))?;
+            let obj = cur
+                .as_object_mut()
+                .ok_or_else(|| anyhow!("{path}: {part} has no fields"))?;
             if last {
                 obj.insert(part.to_string(), value);
                 return Ok(());
             }
-            cur = obj.entry(part.to_string()).or_insert(serde_json::Value::Null);
+            cur = obj
+                .entry(part.to_string())
+                .or_insert(serde_json::Value::Null);
         }
     }
     Ok(())
@@ -518,11 +609,20 @@ fn anim_at_path<'a>(c: &'a mut Clip, path: &str) -> Result<&'a mut Anim> {
         ["transform", "rotation"] | ["rotation"] => &mut c.transform.rotation,
         ["transform", "opacity"] | ["opacity"] => &mut c.transform.opacity,
         ["effects", idx, param] | ["effects", idx, "params", param] => {
-            let i: usize = idx.parse().map_err(|_| anyhow!("{path}: {idx} is not an effect index"))?;
-            let e = c.effects.get_mut(i).ok_or_else(|| anyhow!("{path}: no effect {i}"))?;
-            e.params.entry(param.to_string()).or_insert(Anim::Const(0.0))
+            let i: usize = idx
+                .parse()
+                .map_err(|_| anyhow!("{path}: {idx} is not an effect index"))?;
+            let e = c
+                .effects
+                .get_mut(i)
+                .ok_or_else(|| anyhow!("{path}: no effect {i}"))?;
+            e.params
+                .entry(param.to_string())
+                .or_insert(Anim::Const(0.0))
         }
-        _ => bail!("{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity or effects.N.param)"),
+        _ => bail!(
+            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity or effects.N.param)"
+        ),
     })
 }
 
@@ -533,8 +633,22 @@ mod tests {
 
     fn proj() -> Project {
         let mut p = Project::default();
-        apply(&mut p, &Op::AddClip { track: "v1".into(), clip: Clip::media("a.mp4", 0.0, 4.0) }).unwrap();
-        apply(&mut p, &Op::AddClip { track: "v1".into(), clip: Clip::media("b.mp4", 4.0, 2.0) }).unwrap();
+        apply(
+            &mut p,
+            &Op::AddClip {
+                track: "v1".into(),
+                clip: Clip::media("a.mp4", 0.0, 4.0),
+            },
+        )
+        .unwrap();
+        apply(
+            &mut p,
+            &Op::AddClip {
+                track: "v1".into(),
+                clip: Clip::media("b.mp4", 4.0, 2.0),
+            },
+        )
+        .unwrap();
         p
     }
 
@@ -553,7 +667,15 @@ mod tests {
     #[test]
     fn split_with_speed() {
         let mut p = proj();
-        apply(&mut p, &Op::Set { clip: "c1".into(), path: "speed".into(), value: serde_json::json!(2.0) }).unwrap();
+        apply(
+            &mut p,
+            &Op::Set {
+                clip: "c1".into(),
+                path: "speed".into(),
+                value: serde_json::json!(2.0),
+            },
+        )
+        .unwrap();
         let r = split(&mut p, "c1", 1.0).unwrap().unwrap();
         assert!((p.clip(&r).unwrap().in_point - 2.0).abs() < 1e-9);
     }
@@ -581,7 +703,15 @@ mod tests {
     #[test]
     fn trim_start_moves_in_point() {
         let mut p = proj();
-        apply(&mut p, &Op::Trim { clip: "c1".into(), start: Some(1.0), end: None }).unwrap();
+        apply(
+            &mut p,
+            &Op::Trim {
+                clip: "c1".into(),
+                start: Some(1.0),
+                end: None,
+            },
+        )
+        .unwrap();
         let c = p.clip("c1").unwrap();
         assert!((c.in_point - 1.0).abs() < 1e-9);
         assert!((c.duration - 3.0).abs() < 1e-9);
@@ -590,8 +720,26 @@ mod tests {
     #[test]
     fn set_and_keyframe() {
         let mut p = proj();
-        apply(&mut p, &Op::Set { clip: "c1".into(), path: "transform.fit".into(), value: serde_json::json!("cover") }).unwrap();
-        apply(&mut p, &Op::Keyframe { clip: "c1".into(), path: "transform.scale".into(), t: 0.5, v: 1.2, ease: Ease::Out }).unwrap();
+        apply(
+            &mut p,
+            &Op::Set {
+                clip: "c1".into(),
+                path: "transform.fit".into(),
+                value: serde_json::json!("cover"),
+            },
+        )
+        .unwrap();
+        apply(
+            &mut p,
+            &Op::Keyframe {
+                clip: "c1".into(),
+                path: "transform.scale".into(),
+                t: 0.5,
+                v: 1.2,
+                ease: Ease::Out,
+            },
+        )
+        .unwrap();
         let c = p.clip("c1").unwrap();
         assert_eq!(c.transform.fit, crate::model::Fit::Cover);
         assert!((c.transform.scale.at(0.5) - 1.2).abs() < 1e-9);
@@ -614,7 +762,14 @@ mod tests {
     #[test]
     fn bad_op_names_clip() {
         let mut p = proj();
-        let e = apply_all(&mut p, &[Op::Split { clip: "zz".into(), at: 1.0 }]).unwrap_err();
+        let e = apply_all(
+            &mut p,
+            &[Op::Split {
+                clip: "zz".into(),
+                at: 1.0,
+            }],
+        )
+        .unwrap_err();
         assert!(format!("{e:#}").contains("no clip zz"));
     }
 }

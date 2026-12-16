@@ -30,7 +30,13 @@ pub fn timeline_audio(project: &Project, base: &Path, rate: u32) -> Result<Vec<f
     while out.len() < frames {
         let n = ((frames - out.len()) * 2).min(buf.len());
         mixer.render(&mut buf[..n])?;
-        out.extend(buf[..n].chunks_exact(2).map(|s| (s[0] + s[1]) * 0.5));
+        out.extend(
+            buf[..n]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|[l, r]| (l + r) * 0.5),
+        );
     }
     Ok(out)
 }
@@ -83,7 +89,12 @@ pub fn delete_ops(ranges: &[(f64, f64)]) -> Vec<fw_core::Op> {
     let mut r = merge_ranges(ranges.to_vec(), 0.0);
     r.reverse();
     r.into_iter()
-        .map(|(from, to)| fw_core::Op::DeleteRange { from: round(from), to: round(to), tracks: None, ripple: true })
+        .map(|(from, to)| fw_core::Op::DeleteRange {
+            from: round(from),
+            to: round(to),
+            tracks: None,
+            ripple: true,
+        })
         .collect()
 }
 

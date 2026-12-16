@@ -50,7 +50,12 @@ fn default_true() -> bool {
 
 impl Default for EncodeOptions {
     fn default() -> Self {
-        EncodeOptions { codec: Codec::H264, quality: 20, hardware: true, audio: None }
+        EncodeOptions {
+            codec: Codec::H264,
+            quality: 20,
+            hardware: true,
+            audio: None,
+        }
     }
 }
 
@@ -77,7 +82,8 @@ pub fn encoders() -> &'static Vec<String> {
             .filter_map(|l| {
                 let mut it = l.split_whitespace();
                 let flags = it.next()?;
-                (flags.len() == 6 && (flags.starts_with('V') || flags.starts_with('A'))).then(|| it.next().map(String::from))?
+                (flags.len() == 6 && (flags.starts_with('V') || flags.starts_with('A')))
+                    .then(|| it.next().map(String::from))?
             })
             .collect()
     })
@@ -93,10 +99,23 @@ pub fn encoder_works(name: &str) -> bool {
     }
     let ok = encoders().iter().any(|e| e == name)
         && proc::ffmpeg()
-            .args(["-f", "lavfi", "-i", "color=c=black:s=256x144:r=30:d=0.2", "-c:v", name, "-f", "null", "-"])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=256x144:r=30:d=0.2",
+                "-c:v",
+                name,
+                "-f",
+                "null",
+                "-",
+            ])
             .output()
             .is_ok_and(|o| o.status.success());
-    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(name.to_string(), ok);
+    cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(name.to_string(), ok);
     ok
 }
 
@@ -113,24 +132,62 @@ pub fn video_args(opts: &EncodeOptions) -> (String, Vec<String>) {
         for name in hw {
             if encoder_works(name) {
                 let args: Vec<&str> = if name.ends_with("_nvenc") {
-                    vec!["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", &q, "-b:v", "0", "-spatial-aq", "1"]
+                    vec![
+                        "-preset",
+                        "p5",
+                        "-tune",
+                        "hq",
+                        "-rc",
+                        "vbr",
+                        "-cq",
+                        &q,
+                        "-b:v",
+                        "0",
+                        "-spatial-aq",
+                        "1",
+                    ]
                 } else if name.ends_with("_qsv") {
                     vec!["-preset", "medium", "-global_quality", &q]
                 } else {
-                    vec!["-quality", "quality", "-rc", "cqp", "-qp_i", &q, "-qp_p", &q]
+                    vec![
+                        "-quality", "quality", "-rc", "cqp", "-qp_i", &q, "-qp_p", &q,
+                    ]
                 };
-                return (name.to_string(), args.into_iter().map(String::from).collect());
+                return (
+                    name.to_string(),
+                    args.into_iter().map(String::from).collect(),
+                );
             }
         }
     }
     let (name, args): (&str, Vec<&str>) = match opts.codec {
         Codec::H264 => ("libx264", vec!["-preset", "fast", "-crf", &q]),
-        Codec::Hevc => ("libx265", vec!["-preset", "fast", "-crf", &q, "-tag:v", "hvc1"]),
+        Codec::Hevc => (
+            "libx265",
+            vec!["-preset", "fast", "-crf", &q, "-tag:v", "hvc1"],
+        ),
         Codec::Av1 => ("libsvtav1", vec!["-preset", "8", "-crf", &q]),
-        Codec::Vp9 => ("libvpx-vp9", vec!["-crf", &q, "-b:v", "0", "-row-mt", "1", "-deadline", "good", "-cpu-used", "4"]),
+        Codec::Vp9 => (
+            "libvpx-vp9",
+            vec![
+                "-crf",
+                &q,
+                "-b:v",
+                "0",
+                "-row-mt",
+                "1",
+                "-deadline",
+                "good",
+                "-cpu-used",
+                "4",
+            ],
+        ),
         Codec::Prores => ("prores_ks", vec!["-profile:v", "3"]),
     };
-    (name.to_string(), args.into_iter().map(String::from).collect())
+    (
+        name.to_string(),
+        args.into_iter().map(String::from).collect(),
+    )
 }
 
 /// Sends raw I420 frames to ffmpeg, which encodes and muxes them.
@@ -145,15 +202,43 @@ pub struct Encoder {
 }
 
 impl Encoder {
-    pub fn spawn(out: &Path, width: u32, height: u32, fps: f64, opts: &EncodeOptions) -> Result<Encoder> {
+    pub fn spawn(
+        out: &Path,
+        width: u32,
+        height: u32,
+        fps: f64,
+        opts: &EncodeOptions,
+    ) -> Result<Encoder> {
         if width % 2 == 1 || height % 2 == 1 {
             bail!("video size must be even, got {width}x{height}");
         }
         let (name, vargs) = video_args(opts);
         let mut cmd = proc::ffmpeg();
-        cmd.args(["-y", "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", &format!("{width}x{height}")]);
-        cmd.args(["-r", &fps_str(fps), "-color_range", "tv", "-colorspace", "bt709"]);
-        cmd.args(["-color_primaries", "bt709", "-color_trc", "bt709", "-i", "-"]);
+        cmd.args([
+            "-y",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "yuv420p",
+            "-s",
+            &format!("{width}x{height}"),
+        ]);
+        cmd.args([
+            "-r",
+            &fps_str(fps),
+            "-color_range",
+            "tv",
+            "-colorspace",
+            "bt709",
+        ]);
+        cmd.args([
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+            "-i",
+            "-",
+        ]);
         if let Some(a) = &opts.audio {
             cmd.arg("-i").arg(a);
         }
@@ -163,23 +248,44 @@ impl Encoder {
         }
         cmd.args(["-c:v", &name]);
         cmd.args(&vargs);
-        let pix = if opts.codec == Codec::Prores { "yuv422p10le" } else { "yuv420p" };
-        cmd.args(["-pix_fmt", pix, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]);
+        let pix = if opts.codec == Codec::Prores {
+            "yuv422p10le"
+        } else {
+            "yuv420p"
+        };
+        cmd.args([
+            "-pix_fmt",
+            pix,
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+        ]);
         if opts.audio.is_some() {
-            let webm = out.extension().is_some_and(|e| e.eq_ignore_ascii_case("webm"));
+            let webm = out
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("webm"));
             if webm {
                 cmd.args(["-c:a", "libopus", "-b:a", "160k"]);
             } else {
                 cmd.args(["-c:a", "copy"]);
             }
         }
-        let ext = out.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let ext = out
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         if ext == "mp4" || ext == "mov" || ext == "m4v" {
             cmd.args(["-movflags", "+faststart"]);
         }
         cmd.arg(out);
         cmd.stdin(Stdio::piped());
-        let mut child = cmd.spawn().context("cannot start ffmpeg (is it installed?)")?;
+        let mut child = cmd
+            .spawn()
+            .context("cannot start ffmpeg (is it installed?)")?;
         let err = Some(proc::drain_stderr(child.stderr.take()));
         let stdin = child.stdin.take();
         Ok(Encoder {
@@ -195,9 +301,15 @@ impl Encoder {
 
     pub fn write_frame(&mut self, i420: &[u8]) -> Result<()> {
         if i420.len() != self.frame_len {
-            bail!("frame has {} bytes, expected {}", i420.len(), self.frame_len);
+            bail!(
+                "frame has {} bytes, expected {}",
+                i420.len(),
+                self.frame_len
+            );
         }
-        let Some(stdin) = self.stdin.as_mut() else { bail!("encoder already finished") };
+        let Some(stdin) = self.stdin.as_mut() else {
+            bail!("encoder already finished")
+        };
         if let Err(e) = stdin.write_all(i420) {
             let msg = self.fail_message();
             bail!("encoder stopped ({e}): {msg}");
@@ -209,13 +321,20 @@ impl Encoder {
     fn fail_message(&mut self) -> String {
         self.stdin = None;
         let _ = self.child.wait();
-        self.err.take().and_then(|e| e.join().ok()).unwrap_or_default()
+        self.err
+            .take()
+            .and_then(|e| e.join().ok())
+            .unwrap_or_default()
     }
 
     pub fn finish(mut self) -> Result<PathBuf> {
         self.stdin = None;
         let status = self.child.wait()?;
-        let msg = self.err.take().and_then(|e| e.join().ok()).unwrap_or_default();
+        let msg = self
+            .err
+            .take()
+            .and_then(|e| e.join().ok())
+            .unwrap_or_default();
         if !status.success() {
             bail!("ffmpeg failed to write {}: {msg}", self.out.display());
         }

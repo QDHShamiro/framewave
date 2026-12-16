@@ -18,7 +18,8 @@ pub struct Gpu {
 impl Gpu {
     /// Headless GPU (no window). Prefers the fast discrete GPU.
     pub fn new() -> Result<Gpu> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
@@ -45,7 +46,11 @@ impl Gpu {
     pub fn texture(&self, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
-            size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w.max(1),
+                height: h.max(1),
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -69,7 +74,11 @@ impl Gpu {
                 aspect: wgpu::TextureAspect::All,
             },
             data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(bytes_per_row), rows_per_image: None },
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(bytes_per_row),
+                rows_per_image: None,
+            },
             size,
         );
     }
@@ -109,9 +118,15 @@ impl Gpu {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| anyhow::anyhow!("GPU poll failed: {e}"))?;
-        rx.recv().context("GPU readback lost")?.map_err(|e| anyhow::anyhow!("GPU readback failed: {e}"))?;
-        let view = slice.get_mapped_range().map_err(|e| anyhow::anyhow!("GPU map failed: {e:?}"))?;
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| anyhow::anyhow!("GPU poll failed: {e}"))?;
+        rx.recv()
+            .context("GPU readback lost")?
+            .map_err(|e| anyhow::anyhow!("GPU readback failed: {e}"))?;
+        let view = slice
+            .get_mapped_range()
+            .map_err(|e| anyhow::anyhow!("GPU map failed: {e:?}"))?;
         let mut out = Vec::with_capacity((row * size.height) as usize);
         for y in 0..size.height as usize {
             let s = y * padded as usize;
@@ -134,9 +149,19 @@ pub struct TexPool {
 }
 
 impl TexPool {
-    pub fn take(&mut self, gpu: &Gpu, w: u32, h: u32, format: wgpu::TextureFormat) -> wgpu::Texture {
+    pub fn take(
+        &mut self,
+        gpu: &Gpu,
+        w: u32,
+        h: u32,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::Texture {
         let key = (w.max(1), h.max(1), format);
-        let tex = self.free.get_mut(&key).and_then(Vec::pop).unwrap_or_else(|| gpu.texture(key.0, key.1, format));
+        let tex = self
+            .free
+            .get_mut(&key)
+            .and_then(Vec::pop)
+            .unwrap_or_else(|| gpu.texture(key.0, key.1, format));
         self.used.push((key, tex.clone()));
         tex
     }
@@ -169,7 +194,9 @@ impl Arena {
     /// Stores `data` (≤ 256 bytes) and returns where it lives.
     pub fn push(&mut self, gpu: &Gpu, data: &[u8]) -> (wgpu::Buffer, u64) {
         debug_assert!(data.len() as u64 <= SLOT);
-        if self.current >= self.chunks.len() || self.chunks[self.current].1.len() as u64 + SLOT > CHUNK {
+        if self.current >= self.chunks.len()
+            || self.chunks[self.current].1.len() as u64 + SLOT > CHUNK
+        {
             if self.current < self.chunks.len() && !self.chunks[self.current].1.is_empty() {
                 self.current += 1;
             }

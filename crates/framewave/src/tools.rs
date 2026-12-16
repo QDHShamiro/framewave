@@ -1,0 +1,201 @@
+//! One table of commands. It generates the CLI subcommands, the MCP tools
+//! (name, description, JSON schema) and the dispatch, so the CLI and the
+//! MCP server can never drift apart.
+
+use std::io::Read;
+
+use anyhow::{Result, anyhow, bail};
+use fw_core::Op;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{ai, edit, media, meta};
+
+macro_rules! tools {
+    ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
+        #[derive(Debug, clap::Subcommand)]
+        pub enum Tool {
+            $( #[command(name = $name)] $Variant($Args), )*
+        }
+
+        impl Tool {
+            pub fn name(&self) -> &'static str {
+                match self { $( Tool::$Variant(_) => $name, )* }
+            }
+            pub fn run(self) -> Result<Value> {
+                match self { $( Tool::$Variant(a) => $func(a), )* }
+            }
+        }
+
+        /// Runs a tool by name with JSON arguments (MCP `tools/call`).
+        pub fn call(name: &str, args: Value) -> Result<Value> {
+            let args = if args.is_null() { json!({}) } else { args };
+            match name {
+                $( $name => {
+                    let a: $Args = serde_json::from_value(args)
+                        .map_err(|e| anyhow!("bad arguments for {}: {e}", $name))?;
+                    $func(a)
+                } )*
+                _ => bail!("unknown tool '{name}'; call tools/list"),
+            }
+        }
+
+        /// MCP tool list: name, description and input schema per tool.
+        pub fn list() -> Vec<Value> {
+            vec![ $( definition::<$Args>($name), )* ]
+        }
+    };
+}
+
+tools! {
+    New(edit::NewArgs) => "new", edit::new;
+    Info(edit::InfoArgs) => "info", edit::info;
+    Validate(edit::ValidateArgs) => "validate", edit::validate;
+    Undo(edit::UndoArgs) => "undo", edit::undo;
+    Redo(edit::RedoArgs) => "redo", edit::redo;
+    Add(edit::AddArgs) => "add", edit::add;
+    Text(edit::TextArgs) => "text", edit::text;
+    Split(edit::SplitArgs) => "split", edit::split;
+    Trim(edit::TrimArgs) => "trim", edit::trim;
+    Move(edit::MoveArgs) => "move", edit::move_clip;
+    Delete(edit::DeleteArgs) => "delete", edit::delete;
+    Cut(edit::CutArgs) => "cut", edit::cut;
+    Set(edit::SetArgs) => "set", edit::set;
+    Keyframe(edit::KeyframeArgs) => "keyframe", edit::keyframe;
+    Effect(edit::EffectArgs) => "effect", edit::effect;
+    Transition(edit::TransitionArgs) => "transition", edit::transition;
+    Apply(edit::ApplyArgs) => "apply", edit::apply;
+    Probe(media::ProbeArgs) => "probe", media::probe;
+    Frame(media::FrameArgs) => "frame", media::frame;
+    Sheet(media::SheetArgs) => "sheet", media::sheet;
+    Render(media::RenderArgs) => "render", media::render;
+    Proxy(edit::ProxyArgs) => "proxy", media::proxy;
+    Silence(ai::SilenceArgs) => "silence", ai::silence;
+    Transcribe(ai::TranscribeArgs) => "transcribe", ai::transcribe;
+    Transcript(ai::TranscriptArgs) => "transcript", ai::transcript;
+    CutWords(ai::CutWordsArgs) => "cut-words", ai::cut_words;
+    Captions(ai::CaptionsArgs) => "captions", ai::captions;
+    Beats(ai::BeatsArgs) => "beats", ai::beats;
+    Beatcut(ai::BeatcutArgs) => "beatcut", ai::beatcut;
+    Reframe(ai::ReframeArgs) => "reframe", ai::reframe;
+    Look(ai::LookArgs) => "look", ai::look;
+    Social(ai::SocialArgs) => "social", ai::social;
+    Plugins(meta::PluginsArgs) => "plugins", meta::plugins;
+    PluginNew(meta::PluginNewArgs) => "plugin-new", meta::plugin_new;
+    PluginCheck(meta::PluginCheckArgs) => "plugin-check", meta::plugin_check;
+    Schema(meta::SchemaArgs) => "schema", meta::schema;
+    Doctor(meta::DoctorArgs) => "doctor", meta::doctor;
+}
+
+/// Tool description = the doc comment of its argument struct.
+fn definition<T: JsonSchema>(name: &str) -> Value {
+    let mut schema = serde_json::to_value(schemars::schema_for!(T)).unwrap_or_else(|_| json!({}));
+    let description = schema
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if let Some(o) = schema.as_object_mut() {
+        for k in ["description", "title", "$schema"] {
+            o.remove(k);
+        }
+        o.entry("properties").or_insert_with(|| json!({}));
+    }
+    json!({ "name": name, "description": description, "inputSchema": schema })
+}
+
+/// A list of edit ops. On the command line: JSON text, `@file.json` or `-`
+/// for stdin. One op object is fine too.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct OpList(pub Vec<Op>);
+
+pub fn parse_ops(s: &str) -> Result<OpList, String> {
+    let text = if s == "-" {
+        let mut t = String::new();
+        std::io::stdin()
+            .read_to_string(&mut t)
+            .map_err(|e| e.to_string())?;
+        t
+    } else if let Some(f) = s.strip_prefix('@') {
+        std::fs::read_to_string(f).map_err(|e| format!("cannot read {f}: {e}"))?
+    } else {
+        s.to_string()
+    };
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("ops are not JSON: {e}"))?;
+    let v = if v.is_object() {
+        Value::Array(vec![v])
+    } else {
+        v
+    };
+    serde_json::from_value(v).map_err(|e| format!("bad op: {e} (see `framewave schema ops`)"))
+}
+
+/// Any JSON value; plain text that is not JSON becomes a string.
+pub fn parse_json(s: &str) -> Result<Value, String> {
+    Ok(serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.to_string())))
+}
+
+/// `name=value` plugin parameter.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Kv(pub String, pub f64);
+
+impl TryFrom<String> for Kv {
+    type Error = String;
+    fn try_from(s: String) -> Result<Self, String> {
+        parse_kv(&s)
+    }
+}
+
+pub fn parse_kv(s: &str) -> Result<Kv, String> {
+    let (k, v) = s
+        .split_once('=')
+        .ok_or_else(|| format!("'{s}' should look like name=value"))?;
+    let v: f64 = v
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{v}' in '{s}' is not a number"))?;
+    Ok(Kv(k.trim().to_string(), v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_has_description_and_object_schema() {
+        let tools = list();
+        assert!(tools.len() >= 30);
+        for t in &tools {
+            let name = t["name"].as_str().unwrap();
+            assert!(
+                t["description"].as_str().is_some_and(|d| d.len() > 15),
+                "{name} needs a doc comment"
+            );
+            assert_eq!(t["inputSchema"]["type"], "object", "{name}");
+        }
+    }
+
+    #[test]
+    fn ops_parse_from_text() {
+        let ops = parse_ops(r#"{"op":"split_all","at":2}"#).unwrap();
+        assert_eq!(ops.0.len(), 1);
+        assert!(parse_ops(r#"[{"op":"nope"}]"#).is_err());
+        assert_eq!(parse_kv("amount = 0.5").unwrap().1, 0.5);
+        assert!(parse_kv("amount").is_err());
+    }
+
+    #[test]
+    fn unknown_tool_and_bad_args_are_clear() {
+        assert!(
+            call("nope", json!({}))
+                .unwrap_err()
+                .to_string()
+                .contains("unknown tool")
+        );
+        let e = call("split", json!({ "at": 1 })).unwrap_err().to_string();
+        assert!(e.contains("bad arguments for split"), "{e}");
+    }
+}

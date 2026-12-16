@@ -70,16 +70,27 @@ pub struct Plugin {
 
 impl Plugin {
     pub fn parse(toml_text: &str, source: String, origin: String) -> Result<Plugin> {
-        let manifest: Manifest = toml::from_str(toml_text).with_context(|| format!("{origin}: bad plugin.toml"))?;
-        if manifest.id.is_empty() || !manifest.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        let manifest: Manifest =
+            toml::from_str(toml_text).with_context(|| format!("{origin}: bad plugin.toml"))?;
+        if manifest.id.is_empty()
+            || !manifest
+                .id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
             bail!("{origin}: plugin id must be letters, digits, - or _");
         }
         if manifest.params.len() > MAX_PARAMS {
             bail!("{origin}: at most {MAX_PARAMS} params");
         }
         for p in &manifest.params {
-            if !p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || p.id.starts_with(|c: char| c.is_ascii_digit()) {
-                bail!("{origin}: param id {} must be a WGSL identifier (letters, digits, _)", p.id);
+            if !p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                || p.id.starts_with(|c: char| c.is_ascii_digit())
+            {
+                bail!(
+                    "{origin}: param id {} must be a WGSL identifier (letters, digits, _)",
+                    p.id
+                );
             }
         }
         let needed = match manifest.kind {
@@ -89,12 +100,17 @@ impl Plugin {
         if !source.contains(needed) {
             bail!("{origin}: shader must define `{needed}...`");
         }
-        Ok(Plugin { manifest, source, origin })
+        Ok(Plugin {
+            manifest,
+            source,
+            origin,
+        })
     }
 
     pub fn load_dir(dir: &Path) -> Result<Plugin> {
         let toml_text = std::fs::read_to_string(dir.join("plugin.toml"))?;
-        let manifest: Manifest = toml::from_str(&toml_text).with_context(|| format!("{}: bad plugin.toml", dir.display()))?;
+        let manifest: Manifest = toml::from_str(&toml_text)
+            .with_context(|| format!("{}: bad plugin.toml", dir.display()))?;
         let source = std::fs::read_to_string(dir.join(&manifest.shader))
             .with_context(|| format!("{}: missing {}", dir.display(), manifest.shader))?;
         Plugin::parse(&toml_text, source, dir.display().to_string())
@@ -125,7 +141,12 @@ impl Plugin {
         let mut s = String::from(HEADER);
         for (i, p) in self.manifest.params.iter().enumerate() {
             let comp = ["x", "y", "z", "w"][i % 4];
-            let _ = writeln!(s, "fn p_{}() -> f32 {{ return fw_params[{}].{comp}; }}", p.id, i / 4);
+            let _ = writeln!(
+                s,
+                "fn p_{}() -> f32 {{ return fw_params[{}].{comp}; }}",
+                p.id,
+                i / 4
+            );
         }
         s.push_str("\n// ---- plugin code ----\n");
         s.push_str(&self.source);
@@ -225,7 +246,9 @@ impl Registry {
     }
 
     pub fn scan(&mut self, dir: &Path) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
         paths.sort();
         for p in paths {
@@ -246,7 +269,9 @@ impl Registry {
     }
 
     pub fn of_kind(&self, kind: PluginKind) -> impl Iterator<Item = &Plugin> {
-        self.plugins.values().filter(move |p| p.manifest.kind == kind)
+        self.plugins
+            .values()
+            .filter(move |p| p.manifest.kind == kind)
     }
 
     /// Plain list for `framewave plugins` and the MCP tool.
@@ -289,14 +314,24 @@ mod tests {
             "test".into(),
         )
         .unwrap();
-        assert!(p.wgsl().contains("fn p_amount() -> f32 { return fw_params[0].x; }"));
+        assert!(
+            p.wgsl()
+                .contains("fn p_amount() -> f32 { return fw_params[0].x; }")
+        );
         let v = p.param_values(&|_| Some(3.0));
         assert_eq!(v[0], 1.0);
     }
 
     #[test]
     fn rejects_missing_entry() {
-        assert!(Plugin::parse("id='x'\nkind='transition'\n", "fn effect(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }".into(), "t".into()).is_err());
+        assert!(
+            Plugin::parse(
+                "id='x'\nkind='transition'\n",
+                "fn effect(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(0.0); }".into(),
+                "t".into()
+            )
+            .is_err()
+        );
     }
 }
 
@@ -304,8 +339,12 @@ mod tests {
 /// error with line numbers, so plugin authors (and AI agents) can fix it.
 pub fn check(plugin: &Plugin) -> Result<()> {
     let src = plugin.wgsl();
-    let module = naga::front::wgsl::parse_str(&src).map_err(|e| anyhow::anyhow!("{}: {}", plugin.origin, e.emit_to_string(&src)))?;
-    let mut v = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::default());
+    let module = naga::front::wgsl::parse_str(&src)
+        .map_err(|e| anyhow::anyhow!("{}: {}", plugin.origin, e.emit_to_string(&src)))?;
+    let mut v = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::default(),
+    );
     v.validate(&module)
         .map_err(|e| anyhow::anyhow!("{}: {}", plugin.origin, e.emit_to_string(&src)))?;
     Ok(())

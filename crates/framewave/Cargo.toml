@@ -1,0 +1,31 @@
+[package]
+name = "framewave"
+description = "Framewave: open source video editor for people and AI agents (CLI + MCP server)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["video", "editor", "ffmpeg", "wgpu", "mcp"]
+categories = ["multimedia::video", "command-line-utilities"]
+
+[[bin]]
+name = "framewave"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+clap.workspace = true
+png.workspace = true
+base64.workspace = true
+fw-core.workspace = true
+fw-media.workspace = true
+fw-render.workspace = true
+fw-plugins.workspace = true
+fw-ai.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -25,10 +25,22 @@ pub enum Level {
 /// AI agent can fix the problem from the text alone.
 pub fn validate(p: &Project) -> Vec<Issue> {
     let mut out = Vec::new();
-    let mut err = |clip: Option<&str>, m: String| out.push(Issue { level: Level::Error, clip: clip.map(Into::into), message: m });
+    let mut err = |clip: Option<&str>, m: String| {
+        out.push(Issue {
+            level: Level::Error,
+            clip: clip.map(Into::into),
+            message: m,
+        })
+    };
     let s = &p.settings;
     if s.width < 16 || s.height < 16 || s.width > 8192 || s.height > 8192 {
-        err(None, format!("canvas {}x{} must be between 16 and 8192 pixels", s.width, s.height));
+        err(
+            None,
+            format!(
+                "canvas {}x{} must be between 16 and 8192 pixels",
+                s.width, s.height
+            ),
+        );
     }
     if s.width % 2 == 1 || s.height % 2 == 1 {
         err(None, "canvas width and height must be even".into());
@@ -37,7 +49,10 @@ pub fn validate(p: &Project) -> Vec<Issue> {
         err(None, format!("fps {} must be between 0 and 240", s.fps));
     }
     if parse_color(&s.background).is_none() {
-        err(None, format!("background {} is not a #rrggbb colour", s.background));
+        err(
+            None,
+            format!("background {} is not a #rrggbb colour", s.background),
+        );
     }
     let mut ids = HashSet::new();
     let mut track_ids = HashSet::new();
@@ -52,23 +67,49 @@ pub fn validate(p: &Project) -> Vec<Issue> {
             } else if !ids.insert(c.id.as_str()) {
                 err(cid, format!("clip id {} is used twice", c.id));
             }
-            if !(c.duration > 0.0) {
-                err(cid, format!("clip {} has duration {} (must be > 0)", c.id, c.duration));
+            if !c.duration.is_finite() || c.duration <= 0.0 {
+                err(
+                    cid,
+                    format!("clip {} has duration {} (must be > 0)", c.id, c.duration),
+                );
             }
             if c.start < 0.0 {
                 err(cid, format!("clip {} starts before 0", c.id));
             }
-            let sources = [c.src.is_some(), c.text.is_some(), c.color.is_some(), c.adjust].iter().filter(|b| **b).count();
+            let sources = [
+                c.src.is_some(),
+                c.text.is_some(),
+                c.color.is_some(),
+                c.adjust,
+            ]
+            .iter()
+            .filter(|b| **b)
+            .count();
             if sources != 1 {
-                err(cid, format!("clip {} needs exactly one of src, text, color or adjust (has {sources})", c.id));
+                err(
+                    cid,
+                    format!(
+                        "clip {} needs exactly one of src, text, color or adjust (has {sources})",
+                        c.id
+                    ),
+                );
             }
             if t.kind == TrackKind::Audio && c.kind() != ClipKind::Media {
-                err(cid, format!("clip {} is on audio track {} but is not a media file", c.id, t.id));
+                err(
+                    cid,
+                    format!(
+                        "clip {} is on audio track {} but is not a media file",
+                        c.id, t.id
+                    ),
+                );
             }
             if let Some(col) = &c.color
                 && parse_color(col).is_none()
             {
-                err(cid, format!("clip {} colour {col} is not #rrggbb or #rrggbbaa", c.id));
+                err(
+                    cid,
+                    format!("clip {} colour {col} is not #rrggbb or #rrggbbaa", c.id),
+                );
             }
             if c.speed.max_value() <= 0.0 && !c.speed.is_animated() {
                 err(cid, format!("clip {} speed must be > 0", c.id));
@@ -98,10 +139,18 @@ pub fn validate(p: &Project) -> Vec<Issue> {
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` to straight RGBA in 0..1.
 pub fn parse_color(s: &str) -> Option<[f32; 4]> {
     let h = s.strip_prefix('#')?;
-    let byte = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok().map(|b| b as f32 / 255.0);
+    let byte = |i: usize| {
+        u8::from_str_radix(h.get(i..i + 2)?, 16)
+            .ok()
+            .map(|b| b as f32 / 255.0)
+    };
     match h.len() {
         3 => {
-            let n = |i: usize| u8::from_str_radix(&h[i..i + 1], 16).ok().map(|b| (b * 17) as f32 / 255.0);
+            let n = |i: usize| {
+                u8::from_str_radix(&h[i..i + 1], 16)
+                    .ok()
+                    .map(|b| (b * 17) as f32 / 255.0)
+            };
             Some([n(0)?, n(1)?, n(2)?, 1.0])
         }
         6 => Some([byte(0)?, byte(2)?, byte(4)?, 1.0]),
@@ -130,7 +179,10 @@ mod tests {
     #[test]
     fn colors() {
         assert_eq!(parse_color("#fff"), Some([1.0, 1.0, 1.0, 1.0]));
-        assert_eq!(parse_color("#00000080").map(|c| (c[3] * 255.0).round()), Some(128.0));
+        assert_eq!(
+            parse_color("#00000080").map(|c| (c[3] * 255.0).round()),
+            Some(128.0)
+        );
         assert!(parse_color("red").is_none());
     }
 }
