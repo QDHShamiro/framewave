@@ -1,0 +1,108 @@
+# Framewave
+
+An open-source video editor for people **and** AI agents.
+
+The editing engine is written in Rust. Pictures are rendered on the GPU (wgpu), and FFmpeg handles every file format. A video is a plain JSON project file. You can edit it from the command line, from scripts, or from an AI agent over MCP. Every edit can be undone.
+
+```sh
+framewave new clip.fw.json --media talk.mp4 --preset vertical
+framewave social clip.fw.json --music song.mp3 --look clean   # vertical, cut pauses + "um"s, captions, music
+framewave sheet clip.fw.json                                  # one PNG of the whole edit
+framewave render clip.fw.json -o clip.mp4
+```
+
+> Status: **v0.1**. The engine, CLI and MCP server are ready. The desktop app (Tauri + Svelte, with live preview and drag-and-drop timeline) comes in v0.2.
+
+## Why
+
+- **Fast on big files.** The GPU compositor plus hardware decode exports 4K→1080p at about 2× realtime on a GTX 1060. 4K+ footage gets 540p proxies automatically for previews.
+- **Any size and direction.** Landscape, 9:16, 1:1, 4:5 and 4K presets, or any custom size. `reframe` turns a landscape video into a vertical one and follows the action.
+- **Made for AI agents.** 37 tools, each with a JSON schema. `info` prints the timeline as short text instead of big JSON. `frame` and `sheet` send images back so the agent can see its edit. Errors tell the agent what to do next. In our test, Claude Haiku edited a talking-head video to a finished vertical clip in 16 steps.
+- **Smart edits that run offline:**
+  - cut pauses (`silence`)
+  - edit by text (`transcribe`, then `cut-words`, including filler words)
+  - burn-in captions (`captions`)
+  - auto vertical (`reframe`)
+  - beat detection and cutting to music (`beats`, `beatcut`)
+  - a social-media look synced to the beat (`look`)
+  - everything in one step (`social`)
+- **Plugins are one folder.** An effect or transition is a `plugin.toml` plus a WGSL shader. Drop the folder in and it works, with no rebuild. 18 are built in: blur, glow, grade, grain, glitch, shake, zoom, whip, wipe, flash, and more.
+
+## Install
+
+You need **FFmpeg** on `PATH` and a GPU with Vulkan, DX12 or Metal.
+
+```sh
+cargo install --git https://github.com/QDHShamiro/framewave framewave
+framewave doctor     # checks ffmpeg, encoders, GPU, whisper, plugins
+```
+
+Captions and text-based editing also need a whisper command. That can be [openai-whisper](https://github.com/openai/whisper) (`pip install openai-whisper`, then `whisper` is on `PATH`), or any command with the same flags (`<media> --model <m> --word_timestamps True --output_format json --output_dir <dir>`), set through `FRAMEWAVE_WHISPER`, e.g. a whisper.cpp wrapper script.
+
+## Use it from an AI agent (MCP)
+
+```sh
+claude mcp add framewave -- framewave mcp          # Claude Code
+codex mcp add framewave -- framewave mcp           # Codex
+```
+
+Or put this in any MCP client config:
+
+```json
+{ "mcpServers": { "framewave": { "command": "framewave", "args": ["mcp"] } } }
+```
+
+The server tells the agent its work loop: `new`/`info` → edit → `sheet` to check → `render`. [AGENTS.md](AGENTS.md) and [skills/framewave/SKILL.md](skills/framewave/SKILL.md) have the full guide for agents.
+
+## Commands
+
+| Group | Commands |
+|---|---|
+| Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
+| Edit | `add`, `text`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `effect`, `transition`, `apply` (many ops at once) |
+| Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
+| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `beatcut`, `reframe`, `look`, `social` |
+| Plugins | `plugins`, `plugin-new`, `plugin-check`, `doctor` |
+
+`framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.
+
+## The project file
+
+```json
+{
+  "settings": { "width": 1080, "height": 1920, "fps": 30 },
+  "tracks": [
+    { "id": "v1", "kind": "video", "clips": [
+      { "id": "c1", "src": "talk.mp4", "start": 0, "duration": 4.2, "in": 1.5,
+        "effects": [{ "plugin": "grade", "params": { "contrast": 1.1 } }] }
+    ] }
+  ]
+}
+```
+
+Times are in seconds. Media paths are relative to the project folder. Any field can be animated with keyframes. `framewave schema project` prints the full JSON Schema.
+
+## Write a plugin
+
+```sh
+framewave plugin-new my_effect            # creates ~/.framewave/plugins/my_effect
+framewave plugin-check ~/.framewave/plugins/my_effect
+framewave effect clip.fw.json c1 my_effect --param amount=0.7
+```
+
+See [docs/plugins.md](docs/plugins.md).
+
+## Layout
+
+| Crate | What it does |
+|---|---|
+| `fw-core` | Project model, edit ops, undo, validation, keyframes |
+| `fw-media` | FFmpeg decode/encode/probe, audio, proxies |
+| `fw-plugins` | Plugin loading and shader checks (naga) |
+| `fw-render` | GPU compositor, text, export |
+| `fw-ai` | Silence, beats, transcript, captions, reframe, looks |
+| `framewave` | CLI and MCP server |
+
+## License
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice. Bundled fonts are under the SIL Open Font License (see `assets/fonts`).

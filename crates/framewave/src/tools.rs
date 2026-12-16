@@ -51,9 +51,9 @@ macro_rules! tools {
 tools! {
     New(edit::NewArgs) => "new", edit::new;
     Info(edit::InfoArgs) => "info", edit::info;
-    Validate(edit::ProjectArgs) => "validate", edit::validate;
-    Undo(edit::ProjectArgs) => "undo", edit::undo;
-    Redo(edit::ProjectArgs) => "redo", edit::redo;
+    Validate(edit::ValidateArgs) => "validate", edit::validate;
+    Undo(edit::UndoArgs) => "undo", edit::undo;
+    Redo(edit::RedoArgs) => "redo", edit::redo;
     Add(edit::AddArgs) => "add", edit::add;
     Text(edit::TextArgs) => "text", edit::text;
     Split(edit::SplitArgs) => "split", edit::split;
@@ -70,7 +70,7 @@ tools! {
     Frame(media::FrameArgs) => "frame", media::frame;
     Sheet(media::SheetArgs) => "sheet", media::sheet;
     Render(media::RenderArgs) => "render", media::render;
-    Proxy(edit::ProjectArgs) => "proxy", media::proxy;
+    Proxy(edit::ProxyArgs) => "proxy", media::proxy;
     Silence(ai::SilenceArgs) => "silence", ai::silence;
     Transcribe(ai::TranscribeArgs) => "transcribe", ai::transcribe;
     Transcript(ai::TranscriptArgs) => "transcript", ai::transcript;

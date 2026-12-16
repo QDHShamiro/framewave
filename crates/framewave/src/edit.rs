@@ -14,11 +14,32 @@ use serde_json::{Value, json};
 use crate::store::{Doc, base_of, media_ref};
 use crate::tools::{Kv, OpList, parse_json, parse_kv, parse_ops};
 
-/// Takes only the project file.
-#[derive(Debug, Args, Deserialize, JsonSchema)]
-pub struct ProjectArgs {
-    /// Project file (`*.fw.json`).
-    pub project: PathBuf,
+/// Argument structs for commands that take only the project file. Each
+/// gets its own doc line, because that line is the CLI help and the MCP
+/// tool description.
+macro_rules! project_only {
+    ($( $(#[doc = $doc:literal])* $Name:ident; )*) => { $(
+        $(#[doc = $doc])*
+        #[derive(Debug, Args, Deserialize, JsonSchema)]
+        pub struct $Name {
+            /// Project file (`*.fw.json`).
+            pub project: PathBuf,
+        }
+    )* };
+}
+
+project_only! {
+    /// List problems that stop a render (errors) or look wrong (warnings),
+    /// like overlapping clips, missing media or unknown plugins.
+    ValidateArgs;
+    /// Undo the last edit of this project. History is kept on disk, so undo
+    /// works across runs and across CLI and MCP.
+    UndoArgs;
+    /// Redo the last undone edit.
+    RedoArgs;
+    /// Make 540p edit copies of big (4K+, high fps) files so `frame` and
+    /// `sheet` stay fast. Exports always use the original files.
+    ProxyArgs;
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum, Deserialize, JsonSchema)]
@@ -58,10 +79,13 @@ pub struct NewArgs {
     /// Canvas preset; default = size of the first video, else landscape.
     #[arg(long)]
     pub preset: Option<Preset>,
+    /// Canvas width in pixels (overrides the preset).
     #[arg(long)]
     pub width: Option<u32>,
+    /// Canvas height in pixels (overrides the preset).
     #[arg(long)]
     pub height: Option<u32>,
+    /// Frames per second (default: the first video's, else 30).
     #[arg(long)]
     pub fps: Option<f64>,
     /// Video, image or audio files to put on the timeline in order.
@@ -159,7 +183,7 @@ pub fn info(a: InfoArgs) -> Result<Value> {
 }
 
 /// List problems that stop a render (errors) or look wrong (warnings).
-pub fn validate(a: ProjectArgs) -> Result<Value> {
+pub fn validate(a: ValidateArgs) -> Result<Value> {
     let doc = Doc::open(&a.project)?;
     let issues = fw_core::validate(&doc.project);
     let ok = !issues.iter().any(|i| i.level == fw_core::Level::Error);
@@ -167,14 +191,14 @@ pub fn validate(a: ProjectArgs) -> Result<Value> {
 }
 
 /// Undo the last edit of this project (history is kept on disk).
-pub fn undo(a: ProjectArgs) -> Result<Value> {
+pub fn undo(a: UndoArgs) -> Result<Value> {
     let mut doc = Doc::open(&a.project)?;
     let label = doc.undo()?;
     Ok(json!({ "ok": true, "undone": label, "duration": fw_ai::round(doc.project.duration()) }))
 }
 
 /// Redo the last undone edit.
-pub fn redo(a: ProjectArgs) -> Result<Value> {
+pub fn redo(a: RedoArgs) -> Result<Value> {
     let mut doc = Doc::open(&a.project)?;
     let label = doc.redo()?;
     Ok(json!({ "ok": true, "redone": label, "duration": fw_ai::round(doc.project.duration()) }))
@@ -284,6 +308,7 @@ pub struct AddArgs {
     /// Length on the timeline (default: rest of the file; images 3 s).
     #[arg(long)]
     pub duration: Option<f64>,
+    /// Clip label shown in `info`.
     #[arg(long)]
     pub name: Option<String>,
 }
@@ -336,8 +361,10 @@ pub struct TextArgs {
     /// Pixels from the canvas centre (y grows downwards).
     #[arg(long)]
     pub x: Option<f64>,
+    /// Pixels from the canvas centre (positive = lower).
     #[arg(long)]
     pub y: Option<f64>,
+    /// Write the text in capitals.
     #[arg(long)]
     #[serde(default)]
     pub uppercase: bool,
@@ -428,8 +455,7 @@ pub struct SplitArgs {
     /// Timeline time in seconds.
     #[arg(long)]
     pub at: f64,
-    /// Only cut this clip.
-    #[arg(long)]
+    /// Only cut this clip (default: every clip under the playhead).
     pub clip: Option<String>,
 }
 
@@ -482,6 +508,7 @@ pub struct MoveArgs {
     /// New timeline start in seconds.
     #[arg(long)]
     pub to: f64,
+    /// Move to this track id as well.
     #[arg(long)]
     pub track: Option<String>,
 }
@@ -506,6 +533,7 @@ pub struct DeleteArgs {
     /// Clip ids.
     #[arg(required = true, num_args = 1..)]
     pub clips: Vec<String>,
+    /// Close the gaps the deleted clips leave.
     #[arg(long)]
     #[serde(default)]
     pub ripple: bool,

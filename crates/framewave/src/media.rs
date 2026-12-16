@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::edit::ProjectArgs;
+use crate::edit::ProxyArgs;
 use crate::store::Doc;
 
 /// Set by the MCP server: stdout belongs to the protocol, no progress bars.
@@ -88,9 +88,10 @@ pub struct SheetArgs {
     #[arg(long, default_value_t = 8)]
     #[serde(default = "eight")]
     pub count: usize,
-    /// Only this part of the timeline (seconds).
+    /// Start of the part to show in seconds (default 0).
     #[arg(long)]
     pub from: Option<f64>,
+    /// End of the part to show in seconds (default: the end).
     #[arg(long)]
     pub to: Option<f64>,
     /// Longest side of each small frame in pixels.
@@ -197,9 +198,10 @@ pub struct RenderArgs {
     /// 0 = best .. 51 = smallest; 18-23 is good.
     #[arg(long)]
     pub quality: Option<u8>,
-    /// Only this part of the timeline (seconds).
+    /// Start of the part to export in seconds.
     #[arg(long)]
     pub from: Option<f64>,
+    /// End of the part to export in seconds.
     #[arg(long)]
     pub to: Option<f64>,
     /// Size factor, e.g. 0.5 for a quick draft.
@@ -267,7 +269,7 @@ pub fn render(a: RenderArgs) -> Result<Value> {
 
 /// Make 540p edit copies of big (4K+, high fps) files so preview and
 /// sheet stay fast. Exports always use the original files.
-pub fn proxy(a: ProjectArgs) -> Result<Value> {
+pub fn proxy(a: ProxyArgs) -> Result<Value> {
     let doc = Doc::open(&a.project)?;
     let mut srcs: Vec<String> = doc
         .project

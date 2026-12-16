@@ -1,0 +1,42 @@
+---
+name: framewave
+description: Edit videos with the Framewave CLI or MCP server. Covers cutting, captions, vertical reframing, silence and filler removal, beat cuts, effects and rendering. Use when the user wants a video edited, cut, captioned, made vertical, synced to music or exported, and the framewave tools (or the `framewave` command) are available.
+---
+
+# Framewave
+
+Framewave edits a video through a project file (`*.fw.json`). Every tool runs as an MCP tool (`framewave mcp`) or as a command (`framewave <tool> ...`).
+
+## Loop
+
+1. `framewave doctor` once. It shows whether ffmpeg, a GPU and whisper are available.
+2. Make a project, or read one:
+   - `framewave new edit.fw.json --media clip.mp4 [--preset vertical]`
+   - `framewave info edit.fw.json`: short text, one line per clip. Read this instead of the JSON.
+3. Edit, then look:
+   - `framewave sheet edit.fw.json` gives one PNG of the whole edit.
+   - `framewave frame edit.fw.json --at 3.2` gives one frame.
+4. `framewave render edit.fw.json -o out.mp4`. Add `--scale 0.5` for a fast draft.
+
+## Pick the right tool
+
+| User wants | Tool |
+|---|---|
+| A TikTok/Reel/Short from a talking video | `social --music song.mp3 --look clean` |
+| Remove pauses | `silence` (try `--dry-run` first) |
+| Remove "um", "uh" or a sentence | `transcribe`, then `cut-words --fillers` / `--phrase "..."` |
+| Captions | `transcribe`, then `captions` |
+| Vertical / square version | `reframe --width 1080 --height 1920` |
+| Montage cut to music | `beatcut edit.fw.json --music song.mp3 --sources a.mp4 b.mp4 [--look full]` |
+| Title or hook text | `text edit.fw.json "Wait for it" --at 0 --duration 2 --pop` |
+| Effect / transition | `plugins` to list them, then `effect <clip> <plugin> --param k=v` / `transition <clip> whip` |
+| Many precise edits | `apply` with a JSON list of ops (`schema ops`) |
+| A new effect | `plugin-new my_fx`, edit the shader, `plugin-check` |
+
+## Rules
+
+- Times are in seconds. Clip ids (`c1`, `c2`, ...) come from `info`.
+- `cut`, `silence` and `cut-words` close the gap on every track, and the transcript follows.
+- Wrong step? `undo`. History is kept on disk.
+- Check with `sheet` before `render`. Rendering takes longer than looking.
+- Read error messages. They name the fix (missing file, unknown clip id, which schema to read).

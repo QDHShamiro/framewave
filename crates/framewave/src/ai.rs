@@ -33,6 +33,7 @@ pub struct SilenceArgs {
     /// Keep this much on each side of a pause (seconds, default 0.12).
     #[arg(long)]
     pub pad: Option<f64>,
+    /// Only report what would be cut.
     #[arg(long)]
     #[serde(default)]
     pub dry_run: bool,
@@ -108,6 +109,7 @@ fn run_whisper(doc: &Doc, model: Option<String>, language: Option<String>) -> Re
 pub struct TranscriptArgs {
     /// Project file (`*.fw.json`).
     pub project: PathBuf,
+    /// Plain text without word numbers.
     #[arg(long)]
     #[serde(default)]
     pub plain: bool,
@@ -136,6 +138,7 @@ pub struct CutWordsArgs {
     #[arg(long)]
     #[serde(default)]
     pub fillers: bool,
+    /// Only report which words would be cut.
     #[arg(long)]
     #[serde(default)]
     pub dry_run: bool,
@@ -197,13 +200,16 @@ pub struct CaptionsArgs {
     /// Characters per caption (default 18).
     #[arg(long)]
     pub max_chars: Option<usize>,
+    /// Font: `Anton`, `Archivo Black` or a .ttf/.otf path.
     #[arg(long)]
     pub font: Option<String>,
     /// Text height in pixels (default: by canvas size).
     #[arg(long)]
     pub size: Option<f64>,
+    /// Text colour `#rrggbb`.
     #[arg(long)]
     pub color: Option<String>,
+    /// Outline colour `#rrggbb`.
     #[arg(long)]
     pub outline: Option<String>,
     /// Box behind the words, `#rrggbbaa`.
@@ -486,9 +492,11 @@ pub fn look(a: LookArgs) -> Result<Value> {
 pub struct SocialArgs {
     /// Project file (`*.fw.json`).
     pub project: PathBuf,
+    /// Keep the current size (default: landscape becomes 1080x1920).
     #[arg(long)]
     #[serde(default)]
     pub no_reframe: bool,
+    /// Keep pauses.
     #[arg(long)]
     #[serde(default)]
     pub no_silence: bool,
@@ -496,6 +504,7 @@ pub struct SocialArgs {
     #[arg(long)]
     #[serde(default)]
     pub no_fillers: bool,
+    /// No captions.
     #[arg(long)]
     #[serde(default)]
     pub no_captions: bool,

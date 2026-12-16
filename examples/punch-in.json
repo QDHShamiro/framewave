@@ -1,0 +1,8 @@
+[
+  { "op": "split", "clip": "c1", "at": 2.0 },
+  { "op": "keyframe", "clip": "c2", "path": "transform.scale", "t": 0.0, "v": 1.0 },
+  { "op": "keyframe", "clip": "c2", "path": "transform.scale", "t": 0.25, "v": 1.15, "ease": "out" },
+  { "op": "add_effect", "clip": "c2", "plugin": "grade", "params": { "contrast": 1.15, "saturation": 1.2 } },
+  { "op": "set_transition", "clip": "c2", "plugin": "whip", "duration": 0.3 },
+  { "op": "add_marker", "t": 2.0, "label": "punch in" }
+]

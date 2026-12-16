@@ -8,8 +8,13 @@ use std::process::Command;
 use serde_json::Value;
 
 fn fw(dir: &Path, args: &[&str]) -> (bool, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_framewave")).args(args).current_dir(dir).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    let out = Command::new(env!("CARGO_BIN_EXE_framewave"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
     (out.status.success(), text)
 }
 
@@ -21,11 +26,17 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 
 fn json(dir: &Path, args: &[&str]) -> Value {
     let text = ok(dir, args);
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("framewave {}: not JSON ({e}):\n{text}", args.join(" ")))
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("framewave {}: not JSON ({e}):\n{text}", args.join(" ")))
 }
 
 fn ffmpeg(dir: &Path, args: &[&str]) -> bool {
-    Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).current_dir(dir).status().is_ok_and(|s| s.success())
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(args)
+        .current_dir(dir)
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 #[test]
@@ -64,16 +75,37 @@ fn edit_undo_and_render_through_the_cli() {
     assert_eq!(r["ok"], true);
     let info = json(dir, &["info", "p.fw.json", "--json"]);
     assert_eq!(info["settings"]["width"], 640);
-    assert!((info["duration"].as_f64().unwrap() - 4.0).abs() < 0.1, "{info}");
+    assert!(
+        (info["duration"].as_f64().unwrap() - 4.0).abs() < 0.1,
+        "{info}"
+    );
 
     // Edits a person would make, then a bad one that must fail cleanly.
-    json(dir, &["text", "p.fw.json", "Hello", "--at", "0.5", "--duration", "2"]);
-    json(dir, &["split", "p.fw.json", "--clip", "c1", "--at", "3"]);
-    let (good, err) = fw(dir, &["split", "p.fw.json", "--clip", "nope", "--at", "1"]);
+    json(
+        dir,
+        &[
+            "text",
+            "p.fw.json",
+            "Hello",
+            "--at",
+            "0.5",
+            "--duration",
+            "2",
+        ],
+    );
+    json(dir, &["split", "p.fw.json", "c1", "--at", "3"]);
+    let (good, err) = fw(dir, &["split", "p.fw.json", "nope", "--at", "1"]);
     assert!(!good && err.contains("nope"), "{err}");
 
     // Undo takes back the split, redo puts it back.
-    let clips = |d: &Path| json(d, &["info", "p.fw.json", "--json"])["tracks"].as_array().unwrap().iter().map(|t| t["clips"].as_array().unwrap().len()).sum::<usize>();
+    let clips = |d: &Path| {
+        json(d, &["info", "p.fw.json", "--json"])["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["clips"].as_array().unwrap().len())
+            .sum::<usize>()
+    };
     let after_split = clips(dir);
     ok(dir, &["undo", "p.fw.json"]);
     assert_eq!(clips(dir), after_split - 1);
@@ -86,7 +118,14 @@ fn edit_undo_and_render_through_the_cli() {
     assert!((2.9..3.5).contains(&d), "{s}");
 
     // Ops as JSON, like an agent sends them.
-    json(dir, &["apply", "p.fw.json", r#"[{"op":"set","clip":"c1","path":"volume","value":0.5}]"#]);
+    json(
+        dir,
+        &[
+            "apply",
+            "p.fw.json",
+            r#"[{"op":"set","clip":"c1","path":"volume","value":0.5}]"#,
+        ],
+    );
     json(dir, &["validate", "p.fw.json"]);
 
     let doctor = json(dir, &["doctor"]);
@@ -97,7 +136,10 @@ fn edit_undo_and_render_through_the_cli() {
     let f = json(dir, &["frame", "p.fw.json", "--at", "1", "-o", "f.png"]);
     assert_eq!(f["width"], 640);
     assert!(dir.join("f.png").metadata().unwrap().len() > 1000);
-    let r = json(dir, &["render", "p.fw.json", "-o", "out.mp4", "--scale", "0.5"]);
+    let r = json(
+        dir,
+        &["render", "p.fw.json", "-o", "out.mp4", "--scale", "0.5"],
+    );
     assert_eq!(r["width"], 320);
     let probe = json(dir, &["probe", "out.mp4"]);
     let len = probe["duration"].as_f64().unwrap();
