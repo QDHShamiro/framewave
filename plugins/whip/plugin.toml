@@ -1,0 +1,16 @@
+id = "whip"
+name = "Whip pan"
+kind = "transition"
+description = "Fast pan with motion blur, like a quick camera swing."
+[[param]]
+id = "angle"
+label = "Direction (degrees, 0 = to the left)"
+default = 0.0
+min = -180.0
+max = 180.0
+[[param]]
+id = "blur"
+label = "Blur"
+default = 0.18
+min = 0.0
+max = 0.5

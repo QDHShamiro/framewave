@@ -1,0 +1,16 @@
+id = "wipe"
+name = "Wipe"
+kind = "transition"
+description = "A soft edge sweeps across and reveals the next clip."
+[[param]]
+id = "angle"
+label = "Direction (degrees)"
+default = 0.0
+min = -180.0
+max = 180.0
+[[param]]
+id = "softness"
+label = "Edge softness"
+default = 0.08
+min = 0.0
+max = 0.5

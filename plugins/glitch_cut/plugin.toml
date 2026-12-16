@@ -1,0 +1,4 @@
+id = "glitch_cut"
+name = "Glitch cut"
+kind = "transition"
+description = "The next clip breaks in through digital blocks with colour split."

@@ -1,0 +1,10 @@
+id = "zoom"
+name = "Zoom punch"
+kind = "transition"
+description = "Rushes into the first clip and lands on the next with radial blur."
+[[param]]
+id = "strength"
+label = "Strength"
+default = 0.35
+min = 0.0
+max = 1.0

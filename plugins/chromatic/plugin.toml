@@ -1,0 +1,10 @@
+id = "chromatic"
+name = "Chromatic split"
+kind = "effect"
+description = "Red and blue drift apart from the centre. Animate it on beats."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.008
+min = 0.0
+max = 0.08

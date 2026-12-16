@@ -1,0 +1,4 @@
+id = "fade"
+name = "Cross fade"
+kind = "transition"
+description = "Soft blend from one clip to the next."

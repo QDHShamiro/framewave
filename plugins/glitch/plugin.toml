@@ -1,0 +1,16 @@
+id = "glitch"
+name = "Glitch"
+kind = "effect"
+description = "Digital blocks jump sideways with colour split."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.35
+min = 0.0
+max = 1.0
+[[param]]
+id = "rate"
+label = "Changes per second"
+default = 15.0
+min = 1.0
+max = 60.0

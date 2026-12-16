@@ -1,0 +1,34 @@
+id = "grade"
+name = "Color grade"
+kind = "effect"
+description = "Exposure, contrast, saturation, warmth and vignette in one pass."
+[[param]]
+id = "exposure"
+label = "Exposure (stops)"
+default = 0.0
+min = -4.0
+max = 4.0
+[[param]]
+id = "contrast"
+label = "Contrast"
+default = 1.0
+min = 0.0
+max = 3.0
+[[param]]
+id = "saturation"
+label = "Saturation"
+default = 1.0
+min = 0.0
+max = 3.0
+[[param]]
+id = "temperature"
+label = "Warmth (-1 cold .. 1 warm)"
+default = 0.0
+min = -1.0
+max = 1.0
+[[param]]
+id = "vignette"
+label = "Vignette"
+default = 0.0
+min = 0.0
+max = 1.0

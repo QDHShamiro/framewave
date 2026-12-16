@@ -1,0 +1,10 @@
+id = "slide"
+name = "Slide push"
+kind = "transition"
+description = "The next clip pushes the old one out of frame."
+[[param]]
+id = "angle"
+label = "Direction (degrees, 0 = to the left)"
+default = 0.0
+min = -180.0
+max = 180.0

@@ -1,0 +1,18 @@
+fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {
+    let blocks = vec2<f32>(16.0, 24.0);
+    let cell = floor(uv * blocks);
+    let step_t = floor(fw.time * 30.0);
+    let h = hash21(cell + vec2<f32>(step_t, 0.0));
+    let strength = sin(progress * 3.14159265);
+    let shift = vec2<f32>((hash21(cell.yx + vec2<f32>(3.0, step_t)) - 0.5) * 0.08 * strength, 0.0);
+    let split = vec2<f32>(0.015 * strength, 0.0);
+    let u = uv + shift;
+    var use_b = h < progress;
+    if (progress > 0.92) {
+        use_b = true;
+    }
+    if (use_b) {
+        return vec4<f32>(sample_b(u + split).r, sample_b(u).g, sample_b(u - split).b, sample_b(u).a);
+    }
+    return vec4<f32>(sample_a(u + split).r, sample_a(u).g, sample_a(u - split).b, sample_a(u).a);
+}

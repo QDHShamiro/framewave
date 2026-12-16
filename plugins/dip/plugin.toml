@@ -1,0 +1,19 @@
+id = "dip"
+name = "Dip to colour"
+kind = "transition"
+description = "Fades out to a colour (black by default) and back in."
+[[param]]
+id = "r"
+default = 0.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "g"
+default = 0.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "b"
+default = 0.0
+min = 0.0
+max = 1.0

@@ -1,0 +1,25 @@
+id = "flash"
+name = "Flash"
+kind = "transition"
+description = "Quick white flash on the cut. One flash adds energy, many look cheap."
+[[param]]
+id = "intensity"
+label = "Intensity"
+default = 1.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "r"
+default = 1.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "g"
+default = 1.0
+min = 0.0
+max = 1.0
+[[param]]
+id = "b"
+default = 1.0
+min = 0.0
+max = 1.0

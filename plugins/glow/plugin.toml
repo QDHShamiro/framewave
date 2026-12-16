@@ -1,0 +1,22 @@
+id = "glow"
+name = "Glow"
+kind = "effect"
+description = "Soft light around bright parts. Good for names, neon and night shots."
+[[param]]
+id = "intensity"
+label = "Intensity"
+default = 0.8
+min = 0.0
+max = 4.0
+[[param]]
+id = "radius"
+label = "Radius (px)"
+default = 18.0
+min = 1.0
+max = 120.0
+[[param]]
+id = "threshold"
+label = "Threshold"
+default = 0.55
+min = 0.0
+max = 1.0

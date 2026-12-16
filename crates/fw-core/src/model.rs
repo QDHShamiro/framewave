@@ -1,0 +1,506 @@
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::anim::Anim;
+
+pub const FORMAT_VERSION: u32 = 1;
+
+/// A Framewave project. Saved as plain JSON (`*.fw.json`) so people, scripts
+/// and AI agents can read, diff and edit it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Project {
+    #[serde(default = "format_version")]
+    pub version: u32,
+    #[serde(default)]
+    pub settings: Settings,
+    /// Tracks from bottom to top: later video tracks are drawn over earlier ones.
+    #[serde(default)]
+    pub tracks: Vec<Track>,
+    /// Named points on the timeline (beats, drops, notes for the editor).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub markers: Vec<Marker>,
+}
+
+fn format_version() -> u32 {
+    FORMAT_VERSION
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Settings {
+    pub width: u32,
+    pub height: u32,
+    /// Frames per second, e.g. 30, 60 or 29.97.
+    pub fps: f64,
+    /// Canvas colour behind everything, `#rrggbb`.
+    #[serde(default = "black")]
+    pub background: String,
+    #[serde(default = "sample_rate")]
+    pub sample_rate: u32,
+}
+
+fn black() -> String {
+    "#000000".into()
+}
+fn sample_rate() -> u32 {
+    48_000
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { width: 1920, height: 1080, fps: 30.0, background: black(), sample_rate: 48_000 }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Track {
+    pub id: String,
+    pub kind: TrackKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+fn is_one(a: &Anim) -> bool {
+    a.is_const(1.0)
+}
+fn is_zero(a: &Anim) -> bool {
+    a.is_const(0.0)
+}
+fn is_zero_f(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// One item on a track. Exactly one of `src`, `text`, `color` or `adjust`
+/// says what it shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Clip {
+    #[serde(default)]
+    pub id: String,
+    /// Timeline position in seconds.
+    pub start: f64,
+    /// Length on the timeline in seconds.
+    pub duration: f64,
+    /// Media file (video, image or audio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextStyle>,
+    /// Solid colour `#rrggbb` or `#rrggbbaa`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Adjustment layer: its effects apply to everything below it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub adjust: bool,
+    /// Where the clip starts inside the source file, in seconds.
+    #[serde(rename = "in", default, skip_serializing_if = "is_zero_f")]
+    pub in_point: f64,
+    /// Playback speed (1 = normal). Animate it for speed ramps.
+    #[serde(default = "Anim::one", skip_serializing_if = "is_one")]
+    pub speed: Anim,
+    #[serde(default, skip_serializing_if = "Transform::is_default")]
+    pub transform: Transform,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectRef>,
+    /// Transition from the previous clip on the same track into this one.
+    /// It is centred on this clip's start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<TransitionRef>,
+    /// Gain (1 = 0 dB).
+    #[serde(default = "Anim::one", skip_serializing_if = "is_one")]
+    pub volume: Anim,
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub fade_in: f64,
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub fade_out: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub muted: bool,
+    #[serde(default, skip_serializing_if = "Blend::is_normal")]
+    pub blend: Blend,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl Clip {
+    pub fn new(start: f64, duration: f64) -> Self {
+        Clip {
+            id: String::new(),
+            start,
+            duration,
+            src: None,
+            text: None,
+            color: None,
+            adjust: false,
+            in_point: 0.0,
+            speed: Anim::one(),
+            transform: Transform::default(),
+            effects: Vec::new(),
+            transition: None,
+            volume: Anim::one(),
+            fade_in: 0.0,
+            fade_out: 0.0,
+            muted: false,
+            blend: Blend::Normal,
+            name: None,
+        }
+    }
+
+    pub fn media(src: impl Into<String>, start: f64, duration: f64) -> Self {
+        Clip { src: Some(src.into()), ..Clip::new(start, duration) }
+    }
+
+    pub fn end(&self) -> f64 {
+        self.start + self.duration
+    }
+
+    pub fn contains(&self, t: f64) -> bool {
+        t >= self.start && t < self.end()
+    }
+
+    /// Source time (seconds in the media file) shown at timeline time `t`.
+    pub fn source_time(&self, t: f64) -> f64 {
+        self.in_point + self.speed.integral(t - self.start)
+    }
+
+    pub fn kind(&self) -> ClipKind {
+        if self.adjust {
+            ClipKind::Adjust
+        } else if self.text.is_some() {
+            ClipKind::Text
+        } else if self.color.is_some() {
+            ClipKind::Color
+        } else {
+            ClipKind::Media
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipKind {
+    Media,
+    Text,
+    Color,
+    Adjust,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Blend {
+    #[default]
+    Normal,
+    Add,
+    Screen,
+    Multiply,
+}
+
+impl Blend {
+    pub fn is_normal(&self) -> bool {
+        *self == Blend::Normal
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    /// Whole picture visible, bars where the aspect ratio differs.
+    #[default]
+    Contain,
+    /// Fills the canvas, edges cut off (use for 9:16 from 16:9).
+    Cover,
+    Stretch,
+    /// Original pixel size.
+    None,
+}
+
+/// Position, size and look of a visual clip. `x`/`y` are pixels from the
+/// canvas centre (y grows downwards), `scale` 1 = fitted size,
+/// `rotation` in degrees, `crop` = [left, top, right, bottom] in 0..1.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Transform {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub x: Anim,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub y: Anim,
+    #[serde(default = "Anim::one", skip_serializing_if = "is_one")]
+    pub scale: Anim,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: Anim,
+    #[serde(default = "Anim::one", skip_serializing_if = "is_one")]
+    pub opacity: Anim,
+    #[serde(default, skip_serializing_if = "is_no_crop")]
+    pub crop: [f64; 4],
+    #[serde(default, skip_serializing_if = "is_contain")]
+    pub fit: Fit,
+}
+
+fn is_no_crop(c: &[f64; 4]) -> bool {
+    c.iter().all(|v| *v == 0.0)
+}
+fn is_contain(f: &Fit) -> bool {
+    *f == Fit::Contain
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Transform {
+            x: Anim::Const(0.0),
+            y: Anim::Const(0.0),
+            scale: Anim::one(),
+            rotation: Anim::Const(0.0),
+            opacity: Anim::one(),
+            crop: [0.0; 4],
+            fit: Fit::Contain,
+        }
+    }
+}
+
+impl Transform {
+    pub fn is_default(&self) -> bool {
+        *self == Transform::default()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct EffectRef {
+    /// Plugin id, e.g. `shake`, `glow`, `grade`.
+    pub plugin: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Anim>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TransitionRef {
+    /// Plugin id, e.g. `flash`, `whip`, `glitch`, `zoom`, `fade`.
+    pub plugin: String,
+    /// Seconds, centred on the cut.
+    pub duration: f64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextStyle {
+    pub content: String,
+    /// Bundled font name (`Anton`, `Archivo Black`) or a path to a .ttf/.otf.
+    #[serde(default = "default_font")]
+    pub font: String,
+    /// Height in pixels.
+    #[serde(default = "default_size")]
+    pub size: f64,
+    #[serde(default = "white")]
+    pub color: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+    /// Outline thickness in pixels.
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub outline_width: f64,
+    /// Box behind the text, `#rrggbbaa`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+    /// Wrap after this many pixels (0 = never).
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub max_width: f64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub uppercase: bool,
+    #[serde(default, skip_serializing_if = "Align::is_center")]
+    pub align: Align,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Left,
+    #[default]
+    Center,
+    Right,
+}
+
+impl Align {
+    pub fn is_center(&self) -> bool {
+        *self == Align::Center
+    }
+}
+
+fn default_font() -> String {
+    "Anton".into()
+}
+fn default_size() -> f64 {
+    96.0
+}
+fn white() -> String {
+    "#ffffff".into()
+}
+
+impl TextStyle {
+    pub fn new(content: impl Into<String>) -> Self {
+        TextStyle {
+            content: content.into(),
+            font: default_font(),
+            size: default_size(),
+            color: white(),
+            outline: None,
+            outline_width: 0.0,
+            background: None,
+            max_width: 0.0,
+            uppercase: false,
+            align: Align::Center,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Marker {
+    pub t: f64,
+    #[serde(default)]
+    pub label: String,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Project {
+            version: FORMAT_VERSION,
+            settings: Settings::default(),
+            tracks: vec![
+                Track { id: "v1".into(), kind: TrackKind::Video, name: None, muted: false, hidden: false, clips: vec![] },
+                Track { id: "a1".into(), kind: TrackKind::Audio, name: None, muted: false, hidden: false, clips: vec![] },
+            ],
+            markers: vec![],
+        }
+    }
+}
+
+impl Project {
+    pub fn with_size(width: u32, height: u32, fps: f64) -> Self {
+        let mut p = Project::default();
+        p.settings.width = width;
+        p.settings.height = height;
+        p.settings.fps = fps;
+        p
+    }
+
+    /// Parses a project. Clips without an id get one, so hand-written or
+    /// AI-written JSON can leave ids out.
+    pub fn from_json(s: &str) -> anyhow::Result<Self> {
+        let mut p: Project = serde_json::from_str(s)?;
+        p.normalize();
+        Ok(p)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("project serializes")
+    }
+
+    pub fn load(path: &std::path::Path) -> anyhow::Result<Self> {
+        let s = std::fs::read_to_string(path)
+            .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+        Self::from_json(&s).map_err(|e| anyhow::anyhow!("{} is not a valid project: {e}", path.display()))
+    }
+
+    /// Writes atomically (temp file + rename) so a crash never leaves half a project.
+    pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        let tmp = path.with_extension("fw.json.tmp");
+        std::fs::write(&tmp, self.to_json())?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// End of the last clip in seconds.
+    pub fn duration(&self) -> f64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .map(|c| c.end())
+            .fold(0.0, f64::max)
+    }
+
+    pub fn frame_count(&self) -> u64 {
+        (self.duration() * self.settings.fps).round() as u64
+    }
+
+    pub fn frame_time(&self, frame: u64) -> f64 {
+        frame as f64 / self.settings.fps
+    }
+
+    pub fn track(&self, id: &str) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+
+    pub fn track_mut(&mut self, id: &str) -> Option<&mut Track> {
+        self.tracks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// (track index, clip index) of a clip id.
+    pub fn find_clip(&self, id: &str) -> Option<(usize, usize)> {
+        for (ti, t) in self.tracks.iter().enumerate() {
+            if let Some(ci) = t.clips.iter().position(|c| c.id == id) {
+                return Some((ti, ci));
+            }
+        }
+        None
+    }
+
+    pub fn clip(&self, id: &str) -> Option<&Clip> {
+        self.find_clip(id).map(|(t, c)| &self.tracks[t].clips[c])
+    }
+
+    pub fn clip_mut(&mut self, id: &str) -> Option<&mut Clip> {
+        let (t, c) = self.find_clip(id)?;
+        Some(&mut self.tracks[t].clips[c])
+    }
+
+    /// A fresh id like `c12` that no clip uses yet.
+    pub fn next_clip_id(&self) -> String {
+        self.next_id("c", self.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.as_str())))
+    }
+
+    pub fn next_track_id(&self, kind: TrackKind) -> String {
+        let prefix = if kind == TrackKind::Video { "v" } else { "a" };
+        self.next_id(prefix, self.tracks.iter().map(|t| t.id.as_str()))
+    }
+
+    fn next_id<'a>(&self, prefix: &str, ids: impl Iterator<Item = &'a str>) -> String {
+        let max = ids
+            .filter_map(|id| id.strip_prefix(prefix).and_then(|n| n.parse::<u64>().ok()))
+            .max()
+            .unwrap_or(0);
+        format!("{prefix}{}", max + 1)
+    }
+
+    /// Gives every clip without an id one, and sorts clips on each track.
+    pub fn normalize(&mut self) {
+        let mut next = self
+            .tracks
+            .iter()
+            .flat_map(|t| t.clips.iter())
+            .filter_map(|c| c.id.strip_prefix('c').and_then(|n| n.parse::<u64>().ok()))
+            .max()
+            .unwrap_or(0);
+        for t in &mut self.tracks {
+            for c in &mut t.clips {
+                if c.id.is_empty() {
+                    next += 1;
+                    c.id = format!("c{next}");
+                }
+            }
+            t.clips.sort_by(|a, b| a.start.total_cmp(&b.start));
+        }
+    }
+}

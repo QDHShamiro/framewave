@@ -1,0 +1,22 @@
+id = "shake"
+name = "Shake"
+kind = "effect"
+description = "Camera shake. Put it on hits and drops, not the whole video."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.02
+min = 0.0
+max = 0.2
+[[param]]
+id = "speed"
+label = "Speed"
+default = 14.0
+min = 0.0
+max = 60.0
+[[param]]
+id = "rotation"
+label = "Rotation (degrees)"
+default = 1.5
+min = 0.0
+max = 20.0

@@ -1,0 +1,10 @@
+target/
+.framewave/
+*.fw.json.tmp
+.*.fw-*
+.idea/
+.vscode/
+.claude/
+graphify-out/
+node_modules/
+dist/

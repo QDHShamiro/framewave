@@ -1,0 +1,16 @@
+id = "motion_blur"
+name = "Motion blur"
+kind = "effect"
+description = "Directional blur for fast moves. Use lightly and only on fast motion."
+[[param]]
+id = "length"
+label = "Length (px)"
+default = 24.0
+min = 0.0
+max = 200.0
+[[param]]
+id = "angle"
+label = "Angle (degrees)"
+default = 0.0
+min = -180.0
+max = 180.0

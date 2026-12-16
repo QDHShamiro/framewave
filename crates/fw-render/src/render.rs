@@ -1,0 +1,465 @@
+//! The compositor: turns a project and a time into a frame on the GPU.
+
+use std::collections::{BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use fw_core::{Blend, Clip, ClipKind, Fit, Project, Track, TrackKind, parse_color};
+use fw_plugins::{PluginKind, Registry};
+
+use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
+use crate::media::MediaCache;
+use crate::pipes::{Pipes, Res, bind_group, clear, pass};
+use crate::text::{Fonts, rasterize};
+
+#[derive(Debug, Clone)]
+pub struct RenderOptions {
+    /// Canvas scale: 1 = full size, 0.5 = half size preview.
+    pub scale: f64,
+    /// Use 540p proxies when they exist (preview only).
+    pub proxies: bool,
+    /// Start decoders for clips that begin within this many seconds.
+    pub lookahead: f64,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        RenderOptions { scale: 1.0, proxies: false, lookahead: 1.0 }
+    }
+}
+
+struct Layer {
+    tex: wgpu::Texture,
+    /// Size on the canvas before the clip's own scale, in canvas pixels.
+    size: (f64, f64),
+}
+
+pub struct Renderer {
+    pub gpu: Gpu,
+    pipes: Pipes,
+    pool: TexPool,
+    arena: Arena,
+    media: MediaCache,
+    fonts: Fonts,
+    texts: HashMap<u64, (wgpu::Texture, f64)>,
+    pub registry: Registry,
+    pub base: PathBuf,
+    pub opts: RenderOptions,
+    /// Problems found while rendering (missing plugin, unreadable file...).
+    pub warnings: BTreeSet<String>,
+    canvas: (u32, u32),
+}
+
+fn even(v: f64) -> u32 {
+    ((v.round() as u32).max(2) + 1) & !1
+}
+
+fn seed(id: &str) -> f32 {
+    let mut h = DefaultHasher::new();
+    id.hash(&mut h);
+    (h.finish() % 10_000) as f32 / 100.0
+}
+
+fn fade(c: &Clip, local: f64) -> f64 {
+    let mut a = 1.0;
+    if c.fade_in > 0.0 {
+        a *= (local / c.fade_in).clamp(0.0, 1.0);
+    }
+    if c.fade_out > 0.0 {
+        a *= ((c.duration - local) / c.fade_out).clamp(0.0, 1.0);
+    }
+    a
+}
+
+fn premul(c: [f32; 4]) -> [f64; 4] {
+    let a = c[3] as f64;
+    [c[0] as f64 * a, c[1] as f64 * a, c[2] as f64 * a, a]
+}
+
+fn fit_size(fit: Fit, (nw, nh): (f64, f64), (cw, ch): (f64, f64), s: f64) -> (f64, f64) {
+    match fit {
+        Fit::Contain => {
+            let k = (cw / nw).min(ch / nh);
+            (nw * k, nh * k)
+        }
+        Fit::Cover => {
+            let k = (cw / nw).max(ch / nh);
+            (nw * k, nh * k)
+        }
+        Fit::Stretch => (cw, ch),
+        Fit::None => (nw * s, nh * s),
+    }
+}
+
+impl Renderer {
+    /// `base` is the project folder (for relative paths and `plugins/`).
+    pub fn new(base: &Path, opts: RenderOptions) -> Result<Renderer> {
+        let gpu = Gpu::new()?;
+        let pipes = Pipes::new(&gpu);
+        Ok(Renderer {
+            gpu,
+            pipes,
+            pool: TexPool::default(),
+            arena: Arena::default(),
+            media: MediaCache::default(),
+            fonts: Fonts::default(),
+            texts: HashMap::new(),
+            registry: Registry::load(&[base.join("plugins")]),
+            base: base.to_path_buf(),
+            opts,
+            warnings: BTreeSet::new(),
+            canvas: (2, 2),
+        })
+    }
+
+    /// Re-reads all plugin folders (hot reload).
+    pub fn reload_plugins(&mut self) {
+        self.registry = Registry::load(&[self.base.join("plugins")]);
+    }
+
+    pub fn canvas_size(&self, p: &Project) -> (u32, u32) {
+        let s = self.opts.scale;
+        (even(p.settings.width as f64 * s), even(p.settings.height as f64 * s))
+    }
+
+    pub fn decoders(&self) -> usize {
+        self.media.decoders()
+    }
+
+    /// Renders the frame at `t` and returns the canvas texture (RGBA).
+    pub fn render(&mut self, p: &Project, t: f64) -> Result<wgpu::Texture> {
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        let canvas = self.render_into(&mut enc, p, t)?;
+        self.submit(enc);
+        Ok(canvas)
+    }
+
+    fn submit(&mut self, enc: wgpu::CommandEncoder) {
+        self.arena.flush(&self.gpu);
+        self.gpu.queue.submit([enc.finish()]);
+        self.pool.end_frame();
+        self.media.end_frame();
+    }
+
+    fn render_into(&mut self, enc: &mut wgpu::CommandEncoder, p: &Project, t: f64) -> Result<wgpu::Texture> {
+        self.media.begin_frame();
+        self.canvas = self.canvas_size(p);
+        let (w, h) = self.canvas;
+        if w > self.gpu.max_texture || h * 3 / 2 > self.gpu.max_texture {
+            anyhow::bail!("canvas {w}x{h} is larger than this GPU allows ({})", self.gpu.max_texture);
+        }
+        let canvas = self.pool.take(&self.gpu, w, h, RGBA);
+        let bg = parse_color(&p.settings.background).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+        clear(enc, &canvas, premul(bg));
+        for track in &p.tracks {
+            if track.kind != TrackKind::Video || track.hidden {
+                continue;
+            }
+            self.draw_track(enc, track, t, &canvas)?;
+            if self.opts.lookahead > 0.0 {
+                self.prefetch(track, t);
+            }
+        }
+        Ok(canvas)
+    }
+
+    fn prefetch(&mut self, track: &Track, t: f64) {
+        let ahead = self.opts.lookahead;
+        for c in &track.clips {
+            if c.start > t && c.start <= t + ahead && c.kind() == ClipKind::Media {
+                let Some((path, info, size)) = self.media_plan(c) else { continue };
+                if !info.still {
+                    let src = c.source_time(c.start);
+                    self.media.prefetch(&self.gpu, &c.id, &path, size.0, size.1, info.fps, info.duration, src);
+                }
+            }
+        }
+    }
+
+    fn draw_track(&mut self, enc: &mut wgpu::CommandEncoder, track: &Track, t: f64, canvas: &wgpu::Texture) -> Result<()> {
+        for b in &track.clips {
+            let Some(tr) = &b.transition else { continue };
+            let d = tr.duration;
+            let w0 = b.start - d / 2.0;
+            if d <= 0.0 || t < w0 || t >= w0 + d {
+                continue;
+            }
+            let Some(plugin) = self.registry.get(&tr.plugin).filter(|p| p.manifest.kind == PluginKind::Transition).cloned()
+            else {
+                self.warnings.insert(format!("clip {}: unknown transition '{}'", b.id, tr.plugin));
+                continue;
+            };
+            let a = track
+                .clips
+                .iter()
+                .filter(|c| !std::ptr::eq(*c, b) && c.end() <= b.start + 0.05 && c.end() >= b.start - 0.05)
+                .max_by(|x, y| x.end().total_cmp(&y.end()));
+            let (w, h) = self.canvas;
+            let ta = self.pool.take(&self.gpu, w, h, RGBA);
+            let tb = self.pool.take(&self.gpu, w, h, RGBA);
+            clear(enc, &ta, [0.0; 4]);
+            clear(enc, &tb, [0.0; 4]);
+            if let Some(a) = a {
+                self.draw_clip(enc, a, t, &ta)?;
+            }
+            self.draw_clip(enc, b, t, &tb)?;
+            let out = self.pool.take(&self.gpu, w, h, RGBA);
+            let prog = ((t - w0) / d) as f32;
+            let fw = [w as f32, h as f32, (t - w0) as f32, prog, d as f32, seed(&b.id), 0.0, 0.0];
+            let params = plugin.param_values(&|id| tr.params.get(id).copied());
+            self.run_plugin(enc, &plugin, &ta, &tb, &out, fw, params)?;
+            self.composite(enc, &out, canvas, [w as f64, h as f64], [w as f64 / 2.0, h as f64 / 2.0], 0.0, 1.0, [0.0; 4], Some(Blend::Normal));
+            return Ok(());
+        }
+        for c in &track.clips {
+            if c.contains(t) {
+                self.draw_clip(enc, c, t, canvas)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_clip(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64, target: &wgpu::Texture) -> Result<()> {
+        let local = t - c.start;
+        let tr = &c.transform;
+        let opacity = tr.opacity.at(local) * fade(c, local);
+        if opacity <= 0.0 {
+            return Ok(());
+        }
+        let (w, h) = self.canvas;
+        if c.kind() == ClipKind::Adjust {
+            let snap = self.pool.take(&self.gpu, w, h, RGBA);
+            enc.copy_texture_to_texture(target.as_image_copy(), snap.as_image_copy(), target.size());
+            let layer = Layer { tex: snap, size: (w as f64, h as f64) };
+            let out = self.effects(enc, c, local, layer)?;
+            let full = [w as f64, h as f64];
+            self.composite(enc, &out.tex, target, full, [full[0] / 2.0, full[1] / 2.0], 0.0, opacity, [0.0; 4], Some(Blend::Normal));
+            return Ok(());
+        }
+        let Some(layer) = self.clip_layer(enc, c, t)? else { return Ok(()) };
+        let layer = self.effects(enc, c, local, layer)?;
+        let s = self.opts.scale;
+        let k = tr.scale.at(local);
+        let size = [layer.size.0 * k, layer.size.1 * k];
+        let center = [w as f64 / 2.0 + tr.x.at(local) * s, h as f64 / 2.0 + tr.y.at(local) * s];
+        let rot = tr.rotation.at(local).to_radians();
+        let crop = tr.crop.map(|v| v.clamp(0.0, 1.0));
+        self.composite(enc, &layer.tex, target, size, center, rot, opacity, crop, Some(c.blend));
+        Ok(())
+    }
+
+    /// Media file to decode, its info and the decode size.
+    fn media_plan(&mut self, c: &Clip) -> Option<(PathBuf, fw_media::MediaInfo, (u32, u32))> {
+        let src = c.src.as_deref()?;
+        let path = fw_media::resolve(&self.base, src);
+        let info = match fw_media::probe(&path) {
+            Ok(i) if i.has_video => i,
+            Ok(_) => return None,
+            Err(e) => {
+                self.warnings.insert(format!("clip {}: {e:#}", c.id));
+                return None;
+            }
+        };
+        let (w, h) = self.canvas;
+        let native = (info.width.max(2) as f64, info.height.max(2) as f64);
+        let base = fit_size(c.transform.fit, native, (w as f64, h as f64), self.opts.scale);
+        let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
+        let k = ((base.0 * grow) / native.0).min(1.0);
+        let size = (even(native.0 * k), even(native.1 * k));
+        let mut decode = path.clone();
+        if self.opts.proxies && !info.still {
+            let proxy = fw_media::proxy::proxy_path(&self.base, &path);
+            if proxy.exists() {
+                decode = proxy;
+            }
+        }
+        Some((decode, info, size))
+    }
+
+    fn clip_layer(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64) -> Result<Option<Layer>> {
+        let (w, h) = self.canvas;
+        let s = self.opts.scale;
+        match c.kind() {
+            ClipKind::Color => {
+                let col = c.color.as_deref().and_then(parse_color).unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                let tex = self.pool.take(&self.gpu, w, h, RGBA);
+                clear(enc, &tex, premul(col));
+                Ok(Some(Layer { tex, size: (w as f64, h as f64) }))
+            }
+            ClipKind::Text => {
+                let Some(style) = &c.text else { return Ok(None) };
+                let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
+                let extra = if c.effects.is_empty() { 0.0 } else { style.size * s * grow * 0.6 };
+                let max_w = if style.max_width > 0.0 { style.max_width * s } else { w as f64 * 0.88 } * grow;
+                let mut hsh = DefaultHasher::new();
+                serde_json::to_string(style).unwrap_or_default().hash(&mut hsh);
+                (s.to_bits(), grow.to_bits(), max_w.to_bits(), extra.to_bits()).hash(&mut hsh);
+                let key = hsh.finish();
+                if !self.texts.contains_key(&key) {
+                    let (font, found) = self.fonts.get(&style.font, &self.base);
+                    if !found {
+                        self.warnings.insert(format!("clip {}: font '{}' not found, using Anton", c.id, style.font));
+                    }
+                    let img = rasterize(style, &font, (s * grow) as f32, max_w as f32, extra as f32);
+                    let tex = self.gpu.texture(img.width, img.height, RGBA);
+                    self.gpu.upload(&tex, &img.rgba, img.width * 4);
+                    if self.texts.len() > 256 {
+                        self.texts.clear();
+                    }
+                    self.texts.insert(key, (tex, grow));
+                }
+                let (tex, grow) = self.texts.get(&key).cloned().context("text cache")?;
+                let sz = tex.size();
+                Ok(Some(Layer { tex, size: (sz.width as f64 / grow, sz.height as f64 / grow) }))
+            }
+            ClipKind::Media => {
+                let Some((path, info, size)) = self.media_plan(c) else { return Ok(None) };
+                let native = (info.width.max(2) as f64, info.height.max(2) as f64);
+                let base = fit_size(c.transform.fit, native, (w as f64, h as f64), s);
+                let tex = if info.still {
+                    self.media.image(&self.gpu, &path, size.0, size.1)
+                } else {
+                    let src_t = c.source_time(t);
+                    self.media.video(
+                        &self.gpu,
+                        &self.pipes,
+                        &mut self.pool,
+                        enc,
+                        &c.id,
+                        &path,
+                        size,
+                        info.fps,
+                        info.duration,
+                        src_t,
+                    )
+                };
+                match tex {
+                    Ok(tex) => Ok(Some(Layer { tex, size: base })),
+                    Err(e) => {
+                        self.warnings.insert(format!("clip {}: {e:#}", c.id));
+                        Ok(None)
+                    }
+                }
+            }
+            ClipKind::Adjust => Ok(None),
+        }
+    }
+
+    fn effects(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, local: f64, mut layer: Layer) -> Result<Layer> {
+        for e in c.effects.iter().filter(|e| !e.disabled) {
+            let Some(plugin) = self.registry.get(&e.plugin).filter(|p| p.manifest.kind == PluginKind::Effect).cloned()
+            else {
+                self.warnings.insert(format!("clip {}: unknown effect '{}'", c.id, e.plugin));
+                continue;
+            };
+            let sz = layer.tex.size();
+            let out = self.pool.take(&self.gpu, sz.width, sz.height, RGBA);
+            let prog = if c.duration > 0.0 { (local / c.duration) as f32 } else { 0.0 };
+            let fw = [sz.width as f32, sz.height as f32, local as f32, prog, c.duration as f32, seed(&c.id), 0.0, 0.0];
+            let params = plugin.param_values(&|id| e.params.get(id).map(|a| a.at(local)));
+            if self.run_plugin(enc, &plugin, &layer.tex, &layer.tex, &out, fw, params)? {
+                layer.tex = out;
+            }
+        }
+        Ok(layer)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_plugin(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        plugin: &fw_plugins::Plugin,
+        a: &wgpu::Texture,
+        b: &wgpu::Texture,
+        out: &wgpu::Texture,
+        fw: [f32; 8],
+        params: [f32; 16],
+    ) -> Result<bool> {
+        let pipeline = match self.pipes.plugin(&self.gpu, plugin) {
+            Ok(Some(p)) => p.clone(),
+            Ok(None) => return Ok(false),
+            Err(e) => {
+                self.warnings.insert(format!("plugin {}: {e:#}", plugin.id()));
+                return Ok(false);
+            }
+        };
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&fw));
+        let (pb, po) = self.arena.push(&self.gpu, bytemuck::cast_slice(&params));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.plugin_layout,
+            &[Res::Uni(&ub, uo, 32), Res::Uni(&pb, po, 64), Res::Tex(a), Res::Tex(b), Res::Samp(&self.pipes.sampler)],
+        );
+        pass(enc, out, &pipeline, &bg, Some([0.0; 4]));
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn composite(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        src: &wgpu::Texture,
+        target: &wgpu::Texture,
+        size: [f64; 2],
+        center: [f64; 2],
+        rot: f64,
+        opacity: f64,
+        crop: [f64; 4],
+        blend: Option<Blend>,
+    ) {
+        let ts = target.size();
+        let u: [f32; 12] = [
+            ts.width as f32,
+            ts.height as f32,
+            size[0] as f32,
+            size[1] as f32,
+            center[0] as f32,
+            center[1] as f32,
+            rot as f32,
+            opacity.clamp(0.0, 1.0) as f32,
+            crop[0] as f32,
+            crop[1] as f32,
+            crop[2] as f32,
+            crop[3] as f32,
+        ];
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.comp_layout,
+            &[Res::Uni(&ub, uo, 48), Res::Tex(src), Res::Samp(&self.pipes.sampler)],
+        );
+        pass(enc, target, self.pipes.composite(blend), &bg, None);
+    }
+
+    /// The frame at `t` as RGBA bytes (width, height, pixels).
+    pub fn frame_rgba(&mut self, p: &Project, t: f64) -> Result<(u32, u32, Vec<u8>)> {
+        let canvas = self.render(p, t)?;
+        let sz = canvas.size();
+        Ok((sz.width, sz.height, self.gpu.read(&canvas, 4)?))
+    }
+
+    /// The frame at `t` as one I420 buffer, ready for the encoder.
+    pub fn frame_i420(&mut self, p: &Project, t: f64) -> Result<Vec<u8>> {
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        let canvas = self.render_into(&mut enc, p, t)?;
+        let (w, h) = self.canvas;
+        let packed = self.pool.take(&self.gpu, w, h * 3 / 2, R8);
+        let u: [u32; 4] = [w, h, 0, 0];
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.pack_layout,
+            &[Res::Uni(&ub, uo, 16), Res::Tex(&canvas), Res::Samp(&self.pipes.sampler)],
+        );
+        pass(&mut enc, &packed, &self.pipes.pack, &bg, None);
+        self.submit(enc);
+        self.gpu.read(&packed, 1)
+    }
+
+    /// Saves the frame at `t` as PNG.
+    pub fn frame_png(&mut self, p: &Project, t: f64, out: &Path) -> Result<()> {
+        let (w, h, data) = self.frame_rgba(p, t)?;
+        crate::write_png(out, w, h, &data)
+    }
+}

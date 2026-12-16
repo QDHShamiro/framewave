@@ -1,0 +1,10 @@
+id = "grain"
+name = "Film grain"
+kind = "effect"
+description = "Fine moving noise for a film look."
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.06
+min = 0.0
+max = 0.5

@@ -1,0 +1,10 @@
+id = "blur"
+name = "Blur"
+kind = "effect"
+description = "Soft blur. Use for backgrounds behind text or 9:16 fill."
+[[param]]
+id = "radius"
+label = "Radius (px)"
+default = 12.0
+min = 0.0
+max = 80.0
