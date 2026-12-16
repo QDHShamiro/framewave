@@ -39,6 +39,17 @@ framewave doctor     # checks ffmpeg, encoders, GPU, whisper, plugins
 
 Captions and text-based editing also need a whisper command. That can be [openai-whisper](https://github.com/openai/whisper) (`pip install openai-whisper`, then `whisper` is on `PATH`), or any command with the same flags (`<media> --model <m> --word_timestamps True --output_format json --output_dir <dir>`), set through `FRAMEWAVE_WHISPER`, e.g. a whisper.cpp wrapper script.
 
+## Speed
+
+Same job in both tools: a 10 s 4K clip to 1080p30 MP4 with sound and a title, CRF 18, software encoder (`bench/vs-hyperframes.sh`).
+
+| Tool | Time | Speed |
+|---|---|---|
+| Framewave 0.2 | 4.3 s | 2.4× realtime |
+| HyperFrames 0.10.10 | 46.2 s | 0.2× realtime |
+
+Framewave was about 11× faster. Measured on a Windows 11 PC with a GTX 1060. HyperFrames draws each frame in headless Chrome; Framewave composites on the GPU and streams frames straight to FFmpeg. Run the script to check it on your machine.
+
 ## Desktop app
 
 The app plays the timeline with sound, and you edit it with the mouse: drag clips to move them, drag their edges to trim, <kbd>S</kbd> splits at the playhead. Video clips show thumbnails of their frames. The inspector edits a clip's look, sound, effects and transitions. The **AI edit** menu runs the smart edits (silence, captions, vertical, social). Drop a video on the window to start.
