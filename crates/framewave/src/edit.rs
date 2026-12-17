@@ -637,15 +637,33 @@ pub struct KeyframeArgs {
     /// Seconds from the clip start.
     #[arg(long)]
     pub t: f64,
-    /// Value at that time.
-    #[arg(long)]
-    pub v: f64,
-    /// Curve to the next key: linear, in, out, in_out, hold, back, expo.
+    /// Value at that time (not needed with `remove`).
+    #[arg(long, required_unless_present = "remove")]
+    pub v: Option<f64>,
+    /// Curve to the next key: linear, in, out, in_out, hold, back, expo,
+    /// bounce, elastic, sine, circ.
     #[arg(long)]
     pub ease: Option<String>,
+    /// Remove the keyframe at `t` instead of setting one.
+    #[arg(long)]
+    #[serde(default)]
+    pub remove: bool,
 }
 
 pub fn keyframe(a: KeyframeArgs) -> Result<Value> {
+    if a.remove {
+        return run_ops(
+            &a.project,
+            &[Op::RemoveKeyframe {
+                clip: a.clip,
+                path: a.path,
+                t: a.t,
+            }],
+            "keyframe",
+        );
+    }
+    let v =
+        a.v.context("keyframe needs a value (v) unless remove is set")?;
     let ease: Ease = match a.ease {
         Some(e) => {
             serde_json::from_value(json!(e)).with_context(|| format!("unknown ease '{e}'"))?
@@ -658,7 +676,7 @@ pub fn keyframe(a: KeyframeArgs) -> Result<Value> {
             clip: a.clip,
             path: a.path,
             t: a.t,
-            v: a.v,
+            v,
             ease,
         }],
         "keyframe",

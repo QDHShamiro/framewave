@@ -33,6 +33,14 @@ pub enum Ease {
     Back,
     /// Sharp exponential curve, for speed ramps and whips.
     Expo,
+    /// Lands and bounces like a dropped ball.
+    Bounce,
+    /// Overshoots and springs back and forth.
+    Elastic,
+    /// Soft start and end.
+    Sine,
+    /// Fast start, long smooth landing.
+    Circ,
 }
 
 impl Ease {
@@ -70,7 +78,34 @@ impl Ease {
                     (2.0 - 2f64.powf(-20.0 * x + 10.0)) / 2.0
                 }
             }
+            Ease::Bounce => bounce_out(x),
+            Ease::Elastic => {
+                if x <= 0.0 || x >= 1.0 {
+                    x
+                } else {
+                    let c4 = std::f64::consts::TAU / 3.0;
+                    2f64.powf(-10.0 * x) * ((x * 10.0 - 0.75) * c4).sin() + 1.0
+                }
+            }
+            Ease::Sine => -((std::f64::consts::PI * x).cos() - 1.0) / 2.0,
+            Ease::Circ => (1.0 - (x - 1.0).powi(2)).sqrt(),
         }
+    }
+}
+
+fn bounce_out(x: f64) -> f64 {
+    let (n, d) = (7.5625, 2.75);
+    if x < 1.0 / d {
+        n * x * x
+    } else if x < 2.0 / d {
+        let x = x - 1.5 / d;
+        n * x * x + 0.75
+    } else if x < 2.5 / d {
+        let x = x - 2.25 / d;
+        n * x * x + 0.9375
+    } else {
+        let x = x - 2.625 / d;
+        n * x * x + 0.984375
     }
 }
 
@@ -199,6 +234,32 @@ impl Anim {
         *self = Anim::Keys(keys);
     }
 
+    /// Remove the key at time `t` (within `tol` seconds). Returns false when
+    /// there is none. One key left turns the field back into a constant.
+    pub fn remove_key(&mut self, t: f64, tol: f64) -> bool {
+        let Anim::Keys(keys) = self else {
+            return false;
+        };
+        let Some(i) = keys.iter().position(|k| (k.t - t).abs() <= tol) else {
+            return false;
+        };
+        let gone = keys.remove(i);
+        match keys.as_slice() {
+            [] => *self = Anim::Const(gone.v),
+            [only] => *self = Anim::Const(only.v),
+            _ => {}
+        }
+        true
+    }
+
+    /// Key times, sorted (empty for a constant).
+    pub fn key_times(&self) -> Vec<f64> {
+        match self {
+            Anim::Const(_) => vec![],
+            Anim::Keys(k) => k.iter().map(|k| k.t).collect(),
+        }
+    }
+
     /// Largest value the animation reaches.
     pub fn max_value(&self) -> f64 {
         match self {
@@ -287,9 +348,47 @@ mod tests {
             Ease::InOut,
             Ease::Back,
             Ease::Expo,
+            Ease::Bounce,
+            Ease::Elastic,
+            Ease::Sine,
+            Ease::Circ,
         ] {
             assert!(e.apply(0.0).abs() < 1e-3, "{e:?}");
             assert!((e.apply(1.0) - 1.0).abs() < 1e-3, "{e:?}");
+        }
+    }
+
+    #[test]
+    fn bounce_and_elastic_overshoot_or_rebound() {
+        // Bounce touches the end value early, then bounces off it.
+        assert!((Ease::Bounce.apply(1.0 / 2.75) - 1.0).abs() < 1e-9);
+        assert!(Ease::Bounce.apply(0.5) < 1.0);
+        // Elastic goes past the end value before it settles.
+        assert!((0.0..1.0).any_over(|x| Ease::Elastic.apply(x) > 1.0));
+        assert!((Ease::Sine.apply(0.5) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn remove_key_back_to_const() {
+        let mut a = Anim::Const(1.0);
+        a.set_key(0.0, 1.0, Ease::Linear);
+        a.set_key(2.0, 3.0, Ease::Out);
+        a.set_key(4.0, 5.0, Ease::Linear);
+        assert_eq!(a.key_times(), vec![0.0, 2.0, 4.0]);
+        assert!(a.remove_key(2.001, 0.01));
+        assert!(!a.remove_key(3.0, 0.01));
+        assert!((a.at(2.0) - 3.0).abs() < 1e-9);
+        assert!(a.remove_key(4.0, 0.01));
+        assert_eq!(a, Anim::Const(1.0));
+        assert!(!a.remove_key(0.0, 0.01));
+    }
+
+    trait AnyOver {
+        fn any_over(self, f: impl Fn(f64) -> bool) -> bool;
+    }
+    impl AnyOver for std::ops::Range<f64> {
+        fn any_over(self, f: impl Fn(f64) -> bool) -> bool {
+            (0..1000).any(|i| f(self.start + (self.end - self.start) * i as f64 / 1000.0))
         }
     }
 }

@@ -3,6 +3,7 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { clipKind, clipLabel, num, type Clip, type Track } from "./types";
   import { wave } from "./wave";
+  import { clipKeyTimes } from "./anim";
 
   const HEAD = 72; // track header width
   const RULER = 26;
@@ -310,6 +311,11 @@
             {#if clip.transition}<div class="trans" style:width="{(clip.transition.duration / 2) * app.pps}px"></div>{/if}
             <span class="name">{clipLabel(clip)}</span>
             {#if clip.effects?.length}<span class="fx">fx {clip.effects.length}</span>{/if}
+            {#if app.selected.includes(clip.id)}
+              {#each clipKeyTimes(clip) as kt (kt)}
+                <button class="kf" style:left="{kt * app.pps}px" title="Keyframe at {kt.toFixed(2)}s" aria-label="Keyframe" onpointerdown={(e) => { e.stopPropagation(); void seek(clip.start + kt); }}>◆</button>
+              {/each}
+            {/if}
             <div class="edge l"></div>
             <div class="edge r"></div>
           </div>
@@ -444,6 +450,20 @@
   }
   .clip.adjust {
     background: var(--clip-adjust);
+  }
+  .kf {
+    position: absolute;
+    bottom: 1px;
+    transform: translateX(-50%);
+    background: none;
+    border: 0;
+    padding: 0;
+    font-size: 12px;
+    line-height: 1;
+    color: var(--accent);
+    text-shadow: 0 0 2px #000;
+    cursor: pointer;
+    z-index: 2;
   }
   .clip.selected {
     border-color: var(--accent);

@@ -56,7 +56,7 @@ Framewave was about 11× faster. Measured on a Windows 11 PC with a GTX 1060. Hy
 
 ## Desktop app
 
-The app plays the timeline with sound, and you edit it with the mouse: drag clips to move them, drag their edges to trim, <kbd>S</kbd> splits at the playhead. Video clips show thumbnails of their frames. The inspector edits a clip's look, sound, effects and transitions. The **AI edit** menu runs the smart edits (silence, captions, vertical, social). Drop a video on the window to start.
+The app plays the timeline with sound, and you edit it with the mouse: drag clips to move them, drag their edges to trim, <kbd>S</kbd> splits at the playhead. Video clips show thumbnails of their frames. The inspector edits a clip's position, size, rotation, opacity, speed, blend mode, sound, effects and transitions. Every value has a ◆ button like the stopwatch in After Effects: it sets a keyframe at the playhead, and moving the slider on an animated value writes a new key. Pick a curve per key (ease in/out, sine, back, expo, bounce, elastic, hold); ◀ ▶ jump between keys, and the selected clip shows its keys as diamonds on the timeline. The **AI edit** menu runs the smart edits (silence, captions, vertical, social). Drop a video on the window to start.
 
 The app uses the same tools as the CLI and the AI agents. So you can let Claude or Codex edit over MCP while the app is open, and every edit shows up live. Undo works for both.
 
