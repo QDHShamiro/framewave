@@ -740,3 +740,83 @@ fn texture_pool_reuses_busy_frames() {
         "idle sizes must be freed"
     );
 }
+
+/// How many pixels pass `f`, and their mean x and y.
+fn find(data: &[u8], w: u32, f: impl Fn(&[u8; 4]) -> bool) -> (usize, f64, f64) {
+    let (mut n, mut sx, mut sy) = (0, 0.0, 0.0);
+    for (i, p) in data.as_chunks::<4>().0.iter().enumerate() {
+        if f(p) {
+            n += 1;
+            sx += (i as u32 % w) as f64;
+            sy += (i as u32 / w) as f64;
+        }
+    }
+    let k = n.max(1) as f64;
+    (n, sx / k, sy / k)
+}
+
+/// A text clip with extra style fields `look` over a black clip.
+fn text_on_black(look: &str) -> Project {
+    project(&format!(
+        r##"{{"settings":{{"width":320,"height":180,"fps":30}},"tracks":[
+          {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":2,"color":"#000000"}}]}},
+          {{"id":"v2","kind":"video","clips":[{{"start":0,"duration":2,
+             "text":{{"content":"HI THERE","size":60,{look}}}}}]}}]}}"##
+    ))
+}
+
+#[test]
+fn text_fill_shadow_and_glow_draw() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    // Red to blue from left to right over a hard green shadow.
+    let p = text_on_black(
+        r##""fill":"linear(#ff0000,#0000ff)","shadow":{"color":"#00ff00","x":8,"y":8,"blur":0}"##,
+    );
+    let (w, _, data) = r.frame_rgba(&p, 0.5).unwrap();
+    let red = find(&data, w, |p| p[0] > 150 && p[1] < 60 && p[2] < 100);
+    let blue = find(&data, w, |p| p[2] > 150 && p[1] < 60 && p[0] < 100);
+    assert!(red.0 > 100 && blue.0 > 100, "red {red:?} blue {blue:?}");
+    assert!(red.1 + 40.0 < blue.1, "red left of blue: {red:?} {blue:?}");
+    let letters = find(&data, w, |p| p[0] as u32 + p[2] as u32 > 200 && p[1] < 60);
+    let green = find(&data, w, |p| p[1] > 150 && p[0] < 60 && p[2] < 60);
+    assert!(green.0 > 100, "no shadow: {green:?}");
+    assert!(
+        green.1 > letters.1 + 3.0 && green.2 > letters.2 + 3.0,
+        "shadow below and right: {green:?} letters {letters:?}"
+    );
+    // A magenta glow lights up the black around white letters.
+    let p = text_on_black(r##""glow":{"color":"#ff00ff","radius":24,"strength":2}"##);
+    let (w, _, data) = r.frame_rgba(&p, 0.5).unwrap();
+    let white = find(&data, w, |p| p[0] > 200 && p[1] > 200 && p[2] > 200);
+    let glow = find(&data, w, |p| p[0] > 40 && p[2] > 40 && p[1] < 30);
+    assert!(white.0 > 300, "letters {white:?}");
+    assert!(glow.0 > white.0, "glow {glow:?} letters {white:?}");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn new_letter_motions_draw() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    let white = |data: &[u8]| find(data, 320, |p| p[0] > 200 && p[1] > 200 && p[2] > 200).0;
+    for motion in ["blur_in", "reveal", "wave", "glitch", "bounce"] {
+        let p = project(&format!(
+            r##"{{"settings":{{"width":320,"height":180,"fps":30}},"tracks":[
+              {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":2,
+                 "text":{{"content":"MOVE","size":60,"anim":{{"style":"{motion}","per":0.1}}}}}}]}}]}}"##
+        ));
+        let (_, _, early) = r.frame_rgba(&p, 0.1).unwrap();
+        let (_, _, later) = r.frame_rgba(&p, 0.2).unwrap();
+        let (_, _, end) = r.frame_rgba(&p, 1.9).unwrap();
+        assert!(white(&end) > 300, "{motion}: text missing at the end");
+        assert!(early != later && early != end, "{motion} does not move");
+    }
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}

@@ -1,19 +1,25 @@
 //! The compositor: turns a project and a time into a frame on the GPU.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use fw_core::{Blend, Clip, ClipKind, Fit, Project, Track, TrackKind, parse_color};
 use fw_plugins::{PluginKind, Registry};
 
 use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
+use crate::lru::Lru;
 use crate::media::MediaCache;
 use crate::pipes::{ACC, Pipes, Res, bind_group, clear, pass};
 use crate::shape;
 use crate::shutter::{self, Place, fade};
-use crate::text::{Fonts, glyph_looks, rasterize};
+use crate::text::{Fonts, glyph_looks, hash_looks, rasterize};
+
+/// Text images kept on the GPU, by count and bytes. The ones shown longest
+/// ago go first, so still titles stay while moving letters (a wave cycles
+/// through 96 looks) come and go.
+const TEXT_CACHE: (usize, u64) = (256, 256 << 20);
 
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -48,7 +54,7 @@ pub struct Renderer {
     arena: Arena,
     media: MediaCache,
     fonts: Fonts,
-    texts: HashMap<u64, (wgpu::Texture, f64)>,
+    texts: Lru<(wgpu::Texture, f64)>,
     pub registry: Registry,
     pub base: PathBuf,
     pub opts: RenderOptions,
@@ -148,7 +154,7 @@ impl Renderer {
             arena: Arena::default(),
             media: MediaCache::default(),
             fonts: Fonts::default(),
-            texts: HashMap::new(),
+            texts: Lru::new(TEXT_CACHE.0, TEXT_CACHE.1),
             registry: Registry::load(&[base.join("plugins")]),
             base: base.to_path_buf(),
             opts,
@@ -551,35 +557,33 @@ impl Renderer {
                 )
                     .hash(&mut hsh);
                 let looks = glyph_looks(style, t - c.start, c.duration);
-                for g in &looks {
-                    let q = |v: f32| (v * 64.0).round() as i32;
-                    (q(g.alpha), q(g.scale), q(g.dy), g.lit).hash(&mut hsh);
-                }
+                hash_looks(&looks, (style.size * s * grow) as f32, &mut hsh);
                 let key = hsh.finish();
-                if !self.texts.contains_key(&key) {
-                    let (font, found) = self.fonts.get(&style.font, &self.base);
-                    if !found {
-                        self.warnings.insert(format!(
-                            "clip {}: font '{}' not found, using Anton",
-                            c.id, style.font
-                        ));
+                let (tex, grow) = match self.texts.get(key) {
+                    Some(hit) => hit,
+                    None => {
+                        let (font, found) = self.fonts.get(&style.font, &self.base);
+                        if !found {
+                            self.warnings.insert(format!(
+                                "clip {}: font '{}' not found, using Anton",
+                                c.id, style.font
+                            ));
+                        }
+                        let img = rasterize(
+                            style,
+                            &font,
+                            (s * grow) as f32,
+                            max_w as f32,
+                            extra as f32,
+                            &looks,
+                        );
+                        let tex = self.gpu.texture(img.width, img.height, RGBA);
+                        self.gpu.upload(&tex, &img.rgba, img.width * 4);
+                        let bytes = img.rgba.len() as u64;
+                        self.texts.insert(key, (tex.clone(), grow), bytes);
+                        (tex, grow)
                     }
-                    let img = rasterize(
-                        style,
-                        &font,
-                        (s * grow) as f32,
-                        max_w as f32,
-                        extra as f32,
-                        &looks,
-                    );
-                    let tex = self.gpu.texture(img.width, img.height, RGBA);
-                    self.gpu.upload(&tex, &img.rgba, img.width * 4);
-                    if self.texts.len() > 256 {
-                        self.texts.clear();
-                    }
-                    self.texts.insert(key, (tex, grow));
-                }
-                let (tex, grow) = self.texts.get(&key).cloned().context("text cache")?;
+                };
                 let sz = tex.size();
                 Ok(Some(Layer {
                     tex,
