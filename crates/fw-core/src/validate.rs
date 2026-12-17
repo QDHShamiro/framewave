@@ -80,6 +80,7 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                 c.src.is_some(),
                 c.text.is_some(),
                 c.color.is_some(),
+                c.shape.is_some(),
                 c.adjust,
             ]
             .iter()
@@ -89,7 +90,7 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                 err(
                     cid,
                     format!(
-                        "clip {} needs exactly one of src, text, color or adjust (has {sources})",
+                        "clip {} needs exactly one of src, text, color, shape or adjust (has {sources})",
                         c.id
                     ),
                 );
@@ -111,11 +112,22 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                     format!("clip {} colour {col} is not #rrggbb or #rrggbbaa", c.id),
                 );
             }
+            if let Some(s) = &c.shape {
+                for e in s.problems() {
+                    err(cid, format!("clip {} shape {e}", c.id));
+                }
+            }
+            if let Some(s) = &c.text {
+                for e in text_problems(s) {
+                    err(cid, format!("clip {} text {e}", c.id));
+                }
+            }
             if c.speed.max_value() <= 0.0 && !c.speed.is_animated() {
                 err(cid, format!("clip {} speed must be > 0", c.id));
             }
         }
     }
+    out.extend(invisible_shapes(p));
     for t in &p.tracks {
         for w in t.clips.windows(2) {
             if w[1].start < w[0].end() - 1e-4 {
@@ -160,6 +172,41 @@ fn baked_range(c: &Clip) -> Option<Issue> {
             c.id, e.length, c.id
         ),
     })
+}
+
+/// Shapes that can never be seen: harmless to a render, so warnings, but
+/// almost always a mistake.
+fn invisible_shapes(p: &Project) -> impl Iterator<Item = Issue> + '_ {
+    p.tracks.iter().flat_map(|t| &t.clips).filter_map(|c| {
+        let why = c.shape.as_ref()?.shows_nothing()?;
+        Some(Issue {
+            level: Level::Warning,
+            clip: Some(c.id.clone()),
+            message: format!("clip {} shape {why}", c.id),
+        })
+    })
+}
+
+/// Bad colours in the look of a text clip.
+fn text_problems(s: &crate::model::TextStyle) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(f) = &s.fill
+        && let Err(e) = crate::paint::Paint::check(f)
+    {
+        out.push(format!("fill {e}"));
+    }
+    let colours = [
+        ("shadow", s.shadow.as_ref().map(|x| &x.color)),
+        ("glow", s.glow.as_ref().map(|x| &x.color)),
+    ];
+    for (what, col) in colours {
+        if let Some(col) = col
+            && parse_color(col).is_none()
+        {
+            out.push(format!("{what} colour {col} is not #rrggbb or #rrggbbaa"));
+        }
+    }
+    out
 }
 
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` to straight RGBA in 0..1.
@@ -222,6 +269,22 @@ mod tests {
         let issues = validate(&p);
         assert!(issues.iter().any(|i| i.message.contains("duration")));
         assert!(issues.iter().any(|i| i.message.contains("exactly one")));
+    }
+
+    #[test]
+    fn invisible_shapes_are_warnings() {
+        let mut p = Project::default();
+        let mut c = Clip::new(0.0, 1.0);
+        c.id = "c1".into();
+        c.shape = Some(crate::shape::ShapeStyle {
+            fill: "none".into(),
+            ..Default::default()
+        });
+        p.tracks[0].clips.push(c);
+        let issues = validate(&p);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].level, Level::Warning);
+        assert!(issues[0].message.starts_with("clip c1 shape shows nothing"));
     }
 
     #[test]

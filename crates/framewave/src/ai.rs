@@ -3,11 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use clap::Args;
 use fw_ai::beats::{self, Beats};
 use fw_ai::captions::CaptionStyle;
-use fw_ai::reframe::ReframeOptions;
+use fw_ai::reframe::{Faces, ReframeOptions};
 use fw_ai::silence::SilenceOptions;
 use fw_ai::social::{BeatCutOptions, Look};
 use fw_ai::transcript::{TranscribeOptions, Transcript};
@@ -16,6 +16,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::animate::text_motion;
 use crate::store::{Doc, media_ref};
 
 /// Find pauses in the timeline audio and cut them out (all tracks, gaps
@@ -227,7 +228,7 @@ pub struct CaptionsArgs {
     #[serde(default)]
     pub no_pop: bool,
     /// Animate words in sync with the speech: karaoke, highlight, pop,
-    /// words, rise or typewriter.
+    /// words, rise, typewriter, blur_in, reveal, wave, glitch or bounce.
     #[arg(long)]
     #[serde(default)]
     pub words: Option<String>,
@@ -253,11 +254,8 @@ pub fn captions(a: CaptionsArgs) -> Result<Value> {
         y: a.y.or(d.y),
         background: a.background.or(d.background),
         words: match a.words.as_deref() {
-            None | Some("none") => None,
-            Some(w) => Some(
-                serde_json::from_value(json!(w))
-                    .map_err(|_| anyhow!("unknown word animation '{w}'; use karaoke, highlight, pop, words, rise or typewriter"))?,
-            ),
+            Some(w) => text_motion(w)?,
+            None => None,
         },
         highlight: a.highlight,
     };
@@ -452,8 +450,11 @@ pub fn beatcut(a: BeatcutArgs) -> Result<Value> {
     Ok(r)
 }
 
-/// Auto vertical (or any size): changes the canvas and pans each video to
-/// follow the action (faces, motion, detail).
+/// Auto vertical (or any size): sets the canvas size, makes each video
+/// cover it and pans it to keep the subject in the crop. Shots with a face
+/// aim at the main face and keep it whole, with headroom (face model from
+/// `setup face`); other shots follow motion and detail. The report says per
+/// clip how often a face was found.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct ReframeArgs {
     /// Project file (`*.fw.json`).
@@ -464,6 +465,33 @@ pub struct ReframeArgs {
     /// Target height (default 1920).
     #[arg(long)]
     pub height: Option<u32>,
+    /// Aim at faces: `auto` (when the face model is installed), `on` (fail
+    /// without it) or `off` (motion and detail only).
+    #[arg(long, value_enum, default_value = "auto")]
+    #[serde(default)]
+    pub faces: FacesArg,
+}
+
+#[derive(Debug, Clone, Copy, Default, clap::ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FacesArg {
+    /// Aim at faces when the face model is installed.
+    #[default]
+    Auto,
+    /// Aim at faces; fail when the face model is missing.
+    On,
+    /// Motion and detail only.
+    Off,
+}
+
+impl From<FacesArg> for Faces {
+    fn from(f: FacesArg) -> Faces {
+        match f {
+            FacesArg::Auto => Faces::Auto,
+            FacesArg::On => Faces::On,
+            FacesArg::Off => Faces::Off,
+        }
+    }
 }
 
 pub fn reframe(a: ReframeArgs) -> Result<Value> {
@@ -472,11 +500,14 @@ pub fn reframe(a: ReframeArgs) -> Result<Value> {
     let o = ReframeOptions {
         width: a.width.unwrap_or(d.width),
         height: a.height.unwrap_or(d.height),
+        faces: a.faces.into(),
         ..d
     };
-    let ops = fw_ai::reframe::reframe(&doc.project, &doc.base, &o)?;
-    let applied = doc.edit(&ops, "reframe")?;
-    Ok(doc.report(&applied))
+    let plan = fw_ai::reframe::plan(&doc.project, &doc.base, &o)?;
+    let applied = doc.edit(&plan.ops, "reframe")?;
+    let mut r = doc.report(&applied);
+    r["faces"] = json!(plan.faces);
+    Ok(r)
 }
 
 /// Social media look synced to the beat: zoom punches, grade; `full` adds

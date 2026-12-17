@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::anim::Anim;
 use crate::motion::Animate;
+use crate::shape::ShapeStyle;
 use crate::text_motion::TextAnim;
 
 pub const FORMAT_VERSION: u32 = 1;
@@ -148,8 +149,8 @@ fn is_zero_f(v: &f64) -> bool {
     *v == 0.0
 }
 
-/// One item on a track. Exactly one of `src`, `text`, `color` or `adjust`
-/// says what it shows.
+/// One item on a track. Exactly one of `src`, `text`, `color`, `shape` or
+/// `adjust` says what it shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
     #[serde(default)]
@@ -166,6 +167,9 @@ pub struct Clip {
     /// Solid colour `#rrggbb` or `#rrggbbaa`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Vector shape (box, circle, line, star, pie...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<ShapeStyle>,
     /// Adjustment layer: its effects apply to everything below it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub adjust: bool,
@@ -242,6 +246,7 @@ impl Clip {
             src: None,
             text: None,
             color: None,
+            shape: None,
             adjust: false,
             in_point: 0.0,
             speed: Anim::one(),
@@ -287,6 +292,8 @@ impl Clip {
             ClipKind::Text
         } else if self.color.is_some() {
             ClipKind::Color
+        } else if self.shape.is_some() {
+            ClipKind::Shape
         } else {
             ClipKind::Media
         }
@@ -298,6 +305,7 @@ pub enum ClipKind {
     Media,
     Text,
     Color,
+    Shape,
     Adjust,
 }
 
@@ -469,6 +477,82 @@ pub struct TextStyle {
     /// Letter-by-letter or word-by-word animation (typewriter, karaoke...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim: Option<TextAnim>,
+    /// Gradient fill instead of `color`: `linear(#a,#b,deg)` or
+    /// `radial(#a,#b)` across the text box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// Drop shadow under the letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<TextShadow>,
+    /// Soft coloured light around the letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<TextGlow>,
+}
+
+/// Drop shadow: a blurred copy of the letters, offset and drawn below.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextShadow {
+    #[serde(default = "shadow_color")]
+    pub color: String,
+    /// Offset in pixels (y grows downwards).
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default = "shadow_y")]
+    pub y: f64,
+    /// Blur radius in pixels.
+    #[serde(default = "shadow_blur")]
+    pub blur: f64,
+}
+
+impl Default for TextShadow {
+    fn default() -> Self {
+        TextShadow {
+            color: shadow_color(),
+            x: 0.0,
+            y: shadow_y(),
+            blur: shadow_blur(),
+        }
+    }
+}
+
+fn shadow_color() -> String {
+    "#000000b3".into()
+}
+fn shadow_y() -> f64 {
+    6.0
+}
+fn shadow_blur() -> f64 {
+    12.0
+}
+
+/// Outer glow: a blurred, coloured copy of the letters drawn below them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextGlow {
+    #[serde(default = "white")]
+    pub color: String,
+    /// Blur radius in pixels.
+    #[serde(default = "glow_radius")]
+    pub radius: f64,
+    /// 1 = normal, up to 4 for a neon look.
+    #[serde(default = "glow_strength")]
+    pub strength: f64,
+}
+
+impl Default for TextGlow {
+    fn default() -> Self {
+        TextGlow {
+            color: white(),
+            radius: glow_radius(),
+            strength: glow_strength(),
+        }
+    }
+}
+
+fn glow_radius() -> f64 {
+    24.0
+}
+fn glow_strength() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -510,6 +594,9 @@ impl TextStyle {
             uppercase: false,
             align: Align::Center,
             anim: None,
+            fill: None,
+            shadow: None,
+            glow: None,
         }
     }
 }
@@ -577,10 +664,29 @@ impl Project {
             .map_err(|e| anyhow::anyhow!("{} is not a valid project: {e}", path.display()))
     }
 
-    /// Writes atomically (temp file + rename) so a crash never leaves half a project.
+    /// The JSON [`Project::save`] writes. Fails when it would not load back:
+    /// JSON has no NaN or infinity, so such a number would turn into null
+    /// and break the file.
+    pub fn to_file_json(&self) -> anyhow::Result<String> {
+        let json = self.to_json();
+        if let Err(e) = Self::from_json(&json) {
+            anyhow::bail!(
+                "not saved: the project would not load back ({e}). Usually a number is NaN or infinite, which a project file cannot hold: use finite numbers"
+            );
+        }
+        Ok(json)
+    }
+
+    /// Writes atomically (temp file + rename) so a crash never leaves half a
+    /// project; refuses a project that would not load back.
     pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        Self::write_file(path, &self.to_file_json()?)
+    }
+
+    /// Writes JSON from [`Project::to_file_json`] atomically.
+    pub fn write_file(path: &std::path::Path, json: &str) -> anyhow::Result<()> {
         let tmp = path.with_extension("fw.json.tmp");
-        std::fs::write(&tmp, self.to_json())?;
+        std::fs::write(&tmp, json)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     }

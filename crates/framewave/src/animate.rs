@@ -17,7 +17,8 @@ use crate::edit::run_ops;
 /// zoom_in, zoom_out, slide_left, slide_right, slide_up, slide_down, whip,
 /// spin, drop, rise, blur, swing, wipe_right, wipe_left, wipe_up, wipe_down.
 /// Loops: pulse, heartbeat, float, swing, wiggle, shake, flicker, spin.
-/// Text (letters/words): typewriter, words, pop, rise, karaoke, highlight.
+/// Text (letters/words): typewriter, words, pop, rise, karaoke, highlight,
+/// blur_in, reveal, wave, glitch, bounce.
 /// `none` removes that part. They stack on top of keyframes.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct AnimateArgs {
@@ -85,6 +86,12 @@ fn preset<T: DeserializeOwned>(name: &str, kind: &str, all: &[&str]) -> Result<O
         .map_err(|_| anyhow!("unknown {kind} '{name}'; use one of: {}", all.join(", ")))
 }
 
+/// The text animation called `name`, `None` for `none`. The error lists
+/// every name.
+pub(crate) fn text_motion(name: &str) -> Result<Option<TextMotion>> {
+    preset(name, "text animation", &as_refs(&names(&TextMotion::ALL)))
+}
+
 fn as_refs(v: &[String]) -> Vec<&str> {
     v.iter().map(String::as_str).collect()
 }
@@ -121,7 +128,7 @@ pub fn animate(a: AnimateArgs) -> Result<Value> {
         ops.push(set("animate.loop", v.unwrap_or(Value::Null)));
     }
     if let Some(n) = &a.text {
-        let v = preset::<TextMotion>(n, "text animation", &as_refs(&texts))?.map(|s| {
+        let v = text_motion(n)?.map(|s| {
             let mut o = json!({"style": s, "per": a.per.max(0.0)});
             if let Some(h) = &a.highlight {
                 o["highlight"] = json!(h);
