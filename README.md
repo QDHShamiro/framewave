@@ -11,7 +11,7 @@ framewave sheet clip.fw.json                                  # one PNG of the w
 framewave render clip.fw.json -o clip.mp4
 ```
 
-> Status: **v0.2**. The engine, CLI, MCP server and the desktop app (live preview, drag-and-drop timeline) are ready.
+> Status: **v0.3**. The engine, CLI, MCP server and the desktop app are ready. New in 0.3: keyframes with eases in the app, CapCut-style animation presets, masks, keys, blend modes and speed ramps, pro edits (slip, roll, paste style, detach audio), TikTok-style looks and HTML/CSS layers.
 
 ## Why
 

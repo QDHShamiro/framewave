@@ -1134,7 +1134,7 @@ dependencies = [
 
 [[package]]
 name = "framewave"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "framewave-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "fw-ai"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "fw-core",
@@ -1259,7 +1259,7 @@ dependencies = [
 
 [[package]]
 name = "fw-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "schemars 1.2.3",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "fw-media"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1285,7 +1285,7 @@ dependencies = [
 
 [[package]]
 name = "fw-plugins"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "naga",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "fw-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "bytemuck",
