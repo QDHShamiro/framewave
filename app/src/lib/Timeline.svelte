@@ -445,6 +445,9 @@
   .clip.text {
     background: var(--clip-text);
   }
+  .clip.shape {
+    background: var(--clip-shape);
+  }
   .clip.color {
     background: var(--clip-color);
   }

@@ -11,6 +11,7 @@ use fw_plugins::{PluginKind, Registry};
 use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
 use crate::media::MediaCache;
 use crate::pipes::{ACC, Pipes, Res, bind_group, clear, pass};
+use crate::shape;
 use crate::shutter::{self, Place, fade};
 use crate::text::{Fonts, glyph_looks, rasterize};
 
@@ -630,8 +631,50 @@ impl Renderer {
                     }
                 }
             }
+            ClipKind::Shape => Ok(self.shape_layer(enc, c, t)),
             ClipKind::Adjust => Ok(None),
         }
+    }
+
+    /// Draws a shape clip with the SDF shader into a fresh texture, sharp
+    /// at the size it shows (up to 4x for clips that scale up), with the
+    /// shape centred so it sits at the clip's position.
+    fn shape_layer(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64) -> Option<Layer> {
+        let style = c.shape.as_ref()?;
+        for p in style.problems() {
+            self.warnings.insert(format!("clip {}: {p}", c.id));
+        }
+        let s = self.opts.scale;
+        let k = s * c.transform.scale.max_value().clamp(1.0, 4.0);
+        // Room for effects and blurs to spread past the shape.
+        let extra = if c.effects.is_empty() && !c.animate.blurs() {
+            0.0
+        } else {
+            let (w, h) = style.max_size();
+            (w.max(h).max(0.0) * k * 0.25).clamp(24.0, 128.0) / k
+        };
+        let max_tex = self.gpu.max_texture.min(8192);
+        let local = t - c.start;
+        let plan = shape::plan(style, local, k, extra, max_tex)?;
+        let (tw, th) = plan.tex;
+        let tex = self.pool.take(&self.gpu, tw, th, RGBA);
+        // Edges one canvas pixel wide at the scale the layer shows now (as
+        // `shutter::place` sizes it), often below the scale it was made for.
+        let shown = c.transform.scale.at(local) * c.animate.pose(local, c.duration).scale;
+        let aa = shape::edge_width(plan.k / (s * shown.abs()));
+        let u = shape::uniform(&plan.frame, plan.tex, aa);
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.shape_layout,
+            &[Res::Uni(&ub, uo, shape::UNIFORM_BYTES)],
+        );
+        pass(enc, &tex, &self.pipes.shape, &bg, Some([0.0; 4]));
+        let px = s / plan.k;
+        Some(Layer {
+            tex,
+            size: (tw as f64 * px, th as f64 * px),
+        })
     }
 
     fn effects(
