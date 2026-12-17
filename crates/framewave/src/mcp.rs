@@ -153,9 +153,11 @@ mod tests {
         assert!(!hint("add", "readOnlyHint"));
         assert!(!hint("delete", "destructiveHint"), "edits can be undone");
         assert!(hint("render", "destructiveHint"));
+        assert!(hint("setup", "openWorldHint"), "setup downloads a model");
         assert!(
             tools
                 .iter()
+                .filter(|t| t["name"] != "setup")
                 .all(|t| t["annotations"]["openWorldHint"] == false)
         );
     }

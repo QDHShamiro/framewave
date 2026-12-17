@@ -26,7 +26,7 @@ Framewave edits a video through a project file (`*.fw.json`). Every tool runs as
 | Remove pauses | `silence` (try `--dry-run` first) |
 | Remove "um", "uh" or a sentence | `transcribe`, then `cut-words --fillers` / `--phrase "..."` |
 | Captions | `transcribe`, then `captions` |
-| Vertical / square version | `reframe --width 1080 --height 1920` |
+| Vertical / square version | `reframe --width 1080 --height 1920` (keeps faces in the crop after `setup face`) |
 | Montage cut to music | `beatcut edit.fw.json --music song.mp3 --sources a.mp4 b.mp4 [--look full]` |
 | Velocity / montage / cinematic edit | `look edit.fw.json --style velocity` (or `montage`, `cine`; needs music on the timeline) |
 | Speed ramp on one clip | `ramp edit.fw.json c3 bullet` (montage, hero, flash_in, jump_cut, ...; `none` resets) |

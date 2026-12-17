@@ -11,5 +11,7 @@ pub mod meta;
 pub mod motion_blur;
 pub mod pro;
 pub mod ramp;
+pub mod setup;
 pub mod store;
 pub mod tools;
+pub mod vision;
