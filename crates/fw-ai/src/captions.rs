@@ -1,7 +1,7 @@
 //! Social-media style captions: a few words at a time, big and bold,
 //! popping in on the beat of the speech.
 
-use fw_core::{Anim, Clip, Ease, Key, Op, Project, TextStyle, TrackKind};
+use fw_core::{Anim, Clip, Ease, Key, Op, Project, TextAnim, TextMotion, TextStyle, TrackKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,13 @@ pub struct CaptionStyle {
     /// Background box colour (e.g. `#000000aa`); none by default.
     #[serde(default)]
     pub background: Option<String>,
+    /// Word timing animation synced to speech: karaoke (spoken word lights
+    /// up), highlight, pop, words, rise or typewriter. None by default.
+    #[serde(default)]
+    pub words: Option<TextMotion>,
+    /// Colour of the spoken word (karaoke, highlight).
+    #[serde(default)]
+    pub highlight: Option<String>,
 }
 
 fn max_words() -> usize {
@@ -141,6 +148,15 @@ pub fn caption_ops(project: &Project, words: &[Word], style: &CaptionStyle) -> V
             background: style.background.clone(),
             max_width: w * 0.86,
             uppercase: style.uppercase,
+            anim: style.words.map(|s| TextAnim {
+                style: s,
+                per: 0.0,
+                times: words[a..=b]
+                    .iter()
+                    .map(|w| crate::round((w.start - start).max(0.0)))
+                    .collect(),
+                highlight: Some(style.highlight.clone().unwrap_or_else(|| "#ffd400".into())),
+            }),
             ..TextStyle::new(content)
         });
         clip.transform.y = Anim::Const(y.round());
@@ -215,5 +231,23 @@ mod tests {
                 .iter()
                 .all(|i| i.level != fw_core::Level::Error)
         );
+    }
+
+    #[test]
+    fn karaoke_words_follow_the_speech() {
+        let p = Project::with_size(1080, 1920, 30.0);
+        let style = CaptionStyle {
+            words: Some(TextMotion::Karaoke),
+            ..CaptionStyle::default()
+        };
+        let ops = caption_ops(&p, &words("one two three four"), &style);
+        let times: Vec<Vec<f64>> = ops
+            .iter()
+            .filter_map(|o| match o {
+                Op::AddClip { clip, .. } => Some(clip.text.as_ref()?.anim.as_ref()?.times.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(times, vec![vec![0.0, 0.3, 0.6], vec![0.0]]);
     }
 }

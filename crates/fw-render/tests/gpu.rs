@@ -218,3 +218,61 @@ fn export_video_with_transition_and_audio() {
         .collect();
     assert!(leftovers.is_empty(), "temp files left behind");
 }
+
+#[test]
+fn in_out_and_loop_animations_move_the_clip() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    let p = project(
+        r##"{"settings":{"width":64,"height":36,"fps":30},"tracks":[
+          {"id":"v1","kind":"video","clips":[{"start":0,"duration":4,"color":"#ff0000"}]},
+          {"id":"v2","kind":"video","clips":[{"start":0,"duration":4,"color":"#0000ff",
+             "transform":{"scale":0.5},
+             "animate":{"in":{"preset":"slide_left","duration":1},
+                        "out":{"preset":"blur","duration":1},
+                        "loop":{"preset":"pulse"}}}]}]}"##,
+    );
+    let center = |r: &mut Renderer, t| {
+        let (w, _, data) = r.frame_rgba(&p, t).unwrap();
+        px(&data, w, 32, 18)
+    };
+    let c = center(&mut r, 0.0);
+    assert!(
+        near(c, [255, 0, 0, 255], 2),
+        "still off screen at 0 s: {c:?}"
+    );
+    let c = center(&mut r, 2.0);
+    assert!(near(c, [0, 0, 255, 255], 2), "in place at 2 s: {c:?}");
+    let c = center(&mut r, 3.97);
+    assert!(c[0] > 150, "faded out at the end: {c:?}");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn karaoke_text_renders_highlight() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    let p = project(
+        r##"{"settings":{"width":320,"height":180,"fps":30},"tracks":[
+          {"id":"v1","kind":"video","clips":[{"start":0,"duration":2,
+             "text":{"content":"HEY YOU","size":60,
+                     "anim":{"style":"karaoke","times":[0,1]}}}]}]}"##,
+    );
+    let yellow = |r: &mut Renderer, t| {
+        let (_, _, data) = r.frame_rgba(&p, t).unwrap();
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 200 && p[1] > 150 && p[2] < 80)
+            .count()
+    };
+    assert!(yellow(&mut r, 0.5) > 100);
+    assert!(yellow(&mut r, 1.5) > 100);
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use fw_ai::beats::{self, Beats};
 use fw_ai::captions::CaptionStyle;
@@ -226,6 +226,15 @@ pub struct CaptionsArgs {
     #[arg(long)]
     #[serde(default)]
     pub no_pop: bool,
+    /// Animate words in sync with the speech: karaoke, highlight, pop,
+    /// words, rise or typewriter.
+    #[arg(long)]
+    #[serde(default)]
+    pub words: Option<String>,
+    /// Colour of the spoken word for karaoke / highlight (default yellow).
+    #[arg(long)]
+    #[serde(default)]
+    pub highlight: Option<String>,
 }
 
 pub fn captions(a: CaptionsArgs) -> Result<Value> {
@@ -243,6 +252,14 @@ pub fn captions(a: CaptionsArgs) -> Result<Value> {
         pop: !a.no_pop,
         y: a.y.or(d.y),
         background: a.background.or(d.background),
+        words: match a.words.as_deref() {
+            None | Some("none") => None,
+            Some(w) => Some(
+                serde_json::from_value(json!(w))
+                    .map_err(|_| anyhow!("unknown word animation '{w}'; use karaoke, highlight, pop, words, rise or typewriter"))?,
+            ),
+        },
+        highlight: a.highlight,
     };
     let applied = add_captions(&mut doc, &t, &style)?;
     Ok(doc.report(&applied))

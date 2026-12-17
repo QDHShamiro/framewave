@@ -4,14 +4,18 @@
 pub mod anim;
 pub mod editor;
 pub mod model;
+pub mod motion;
 pub mod ops;
 pub mod summary;
+pub mod text_motion;
 pub mod validate;
 
 pub use anim::{Anim, Ease, Key};
 pub use editor::Editor;
 pub use model::*;
+pub use motion::{Animate, Loop, LoopStep, Motion, Pose, Step};
 pub use ops::{Applied, Op, apply, apply_all, delete_range, delete_ranges, split};
+pub use text_motion::{GlyphLook, TextAnim, TextMotion};
 pub use validate::{Issue, Level, parse_color, validate};
 
 /// JSON Schema of the project file, for editors and AI agents.
