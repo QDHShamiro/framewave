@@ -1,18 +1,25 @@
 //! The compositor: turns a project and a time into a frame on the GPU.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use fw_core::{Blend, Clip, ClipKind, Fit, Project, Track, TrackKind, parse_color};
 use fw_plugins::{PluginKind, Registry};
 
 use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
+use crate::lru::Lru;
 use crate::media::MediaCache;
 use crate::pipes::{ACC, Pipes, Res, bind_group, clear, pass};
+use crate::shape;
 use crate::shutter::{self, Place, fade};
-use crate::text::{Fonts, glyph_looks, rasterize};
+use crate::text::{Fonts, glyph_looks, hash_looks, rasterize};
+
+/// Text images kept on the GPU, by count and bytes. The ones shown longest
+/// ago go first, so still titles stay while moving letters (a wave cycles
+/// through 96 looks) come and go.
+const TEXT_CACHE: (usize, u64) = (256, 256 << 20);
 
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -47,7 +54,7 @@ pub struct Renderer {
     arena: Arena,
     media: MediaCache,
     fonts: Fonts,
-    texts: HashMap<u64, (wgpu::Texture, f64)>,
+    texts: Lru<(wgpu::Texture, f64)>,
     pub registry: Registry,
     pub base: PathBuf,
     pub opts: RenderOptions,
@@ -147,7 +154,7 @@ impl Renderer {
             arena: Arena::default(),
             media: MediaCache::default(),
             fonts: Fonts::default(),
-            texts: HashMap::new(),
+            texts: Lru::new(TEXT_CACHE.0, TEXT_CACHE.1),
             registry: Registry::load(&[base.join("plugins")]),
             base: base.to_path_buf(),
             opts,
@@ -550,35 +557,33 @@ impl Renderer {
                 )
                     .hash(&mut hsh);
                 let looks = glyph_looks(style, t - c.start, c.duration);
-                for g in &looks {
-                    let q = |v: f32| (v * 64.0).round() as i32;
-                    (q(g.alpha), q(g.scale), q(g.dy), g.lit).hash(&mut hsh);
-                }
+                hash_looks(&looks, (style.size * s * grow) as f32, &mut hsh);
                 let key = hsh.finish();
-                if !self.texts.contains_key(&key) {
-                    let (font, found) = self.fonts.get(&style.font, &self.base);
-                    if !found {
-                        self.warnings.insert(format!(
-                            "clip {}: font '{}' not found, using Anton",
-                            c.id, style.font
-                        ));
+                let (tex, grow) = match self.texts.get(key) {
+                    Some(hit) => hit,
+                    None => {
+                        let (font, found) = self.fonts.get(&style.font, &self.base);
+                        if !found {
+                            self.warnings.insert(format!(
+                                "clip {}: font '{}' not found, using Anton",
+                                c.id, style.font
+                            ));
+                        }
+                        let img = rasterize(
+                            style,
+                            &font,
+                            (s * grow) as f32,
+                            max_w as f32,
+                            extra as f32,
+                            &looks,
+                        );
+                        let tex = self.gpu.texture(img.width, img.height, RGBA);
+                        self.gpu.upload(&tex, &img.rgba, img.width * 4);
+                        let bytes = img.rgba.len() as u64;
+                        self.texts.insert(key, (tex.clone(), grow), bytes);
+                        (tex, grow)
                     }
-                    let img = rasterize(
-                        style,
-                        &font,
-                        (s * grow) as f32,
-                        max_w as f32,
-                        extra as f32,
-                        &looks,
-                    );
-                    let tex = self.gpu.texture(img.width, img.height, RGBA);
-                    self.gpu.upload(&tex, &img.rgba, img.width * 4);
-                    if self.texts.len() > 256 {
-                        self.texts.clear();
-                    }
-                    self.texts.insert(key, (tex, grow));
-                }
-                let (tex, grow) = self.texts.get(&key).cloned().context("text cache")?;
+                };
                 let sz = tex.size();
                 Ok(Some(Layer {
                     tex,
@@ -630,8 +635,50 @@ impl Renderer {
                     }
                 }
             }
+            ClipKind::Shape => Ok(self.shape_layer(enc, c, t)),
             ClipKind::Adjust => Ok(None),
         }
+    }
+
+    /// Draws a shape clip with the SDF shader into a fresh texture, sharp
+    /// at the size it shows (up to 4x for clips that scale up), with the
+    /// shape centred so it sits at the clip's position.
+    fn shape_layer(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64) -> Option<Layer> {
+        let style = c.shape.as_ref()?;
+        for p in style.problems() {
+            self.warnings.insert(format!("clip {}: {p}", c.id));
+        }
+        let s = self.opts.scale;
+        let k = s * c.transform.scale.max_value().clamp(1.0, 4.0);
+        // Room for effects and blurs to spread past the shape.
+        let extra = if c.effects.is_empty() && !c.animate.blurs() {
+            0.0
+        } else {
+            let (w, h) = style.max_size();
+            (w.max(h).max(0.0) * k * 0.25).clamp(24.0, 128.0) / k
+        };
+        let max_tex = self.gpu.max_texture.min(8192);
+        let local = t - c.start;
+        let plan = shape::plan(style, local, k, extra, max_tex)?;
+        let (tw, th) = plan.tex;
+        let tex = self.pool.take(&self.gpu, tw, th, RGBA);
+        // Edges one canvas pixel wide at the scale the layer shows now (as
+        // `shutter::place` sizes it), often below the scale it was made for.
+        let shown = c.transform.scale.at(local) * c.animate.pose(local, c.duration).scale;
+        let aa = shape::edge_width(plan.k / (s * shown.abs()));
+        let u = shape::uniform(&plan.frame, plan.tex, aa);
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.shape_layout,
+            &[Res::Uni(&ub, uo, shape::UNIFORM_BYTES)],
+        );
+        pass(enc, &tex, &self.pipes.shape, &bg, Some([0.0; 4]));
+        let px = s / plan.k;
+        Some(Layer {
+            tex,
+            size: (tw as f64 * px, th as f64 * px),
+        })
     }
 
     fn effects(

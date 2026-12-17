@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use clap::Args;
 use fw_ai::beats::{self, Beats};
 use fw_ai::captions::CaptionStyle;
@@ -16,6 +16,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::animate::text_motion;
 use crate::store::{Doc, media_ref};
 
 /// Find pauses in the timeline audio and cut them out (all tracks, gaps
@@ -227,7 +228,7 @@ pub struct CaptionsArgs {
     #[serde(default)]
     pub no_pop: bool,
     /// Animate words in sync with the speech: karaoke, highlight, pop,
-    /// words, rise or typewriter.
+    /// words, rise, typewriter, blur_in, reveal, wave, glitch or bounce.
     #[arg(long)]
     #[serde(default)]
     pub words: Option<String>,
@@ -253,11 +254,8 @@ pub fn captions(a: CaptionsArgs) -> Result<Value> {
         y: a.y.or(d.y),
         background: a.background.or(d.background),
         words: match a.words.as_deref() {
-            None | Some("none") => None,
-            Some(w) => Some(
-                serde_json::from_value(json!(w))
-                    .map_err(|_| anyhow!("unknown word animation '{w}'; use karaoke, highlight, pop, words, rise or typewriter"))?,
-            ),
+            Some(w) => text_motion(w)?,
+            None => None,
         },
         highlight: a.highlight,
     };

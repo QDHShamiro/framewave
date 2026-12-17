@@ -36,6 +36,10 @@ pub fn summary(p: &Project) -> String {
                     c.text.as_ref().map(|x| x.content.as_str()).unwrap_or("")
                 ),
                 ClipKind::Color => format!("color {}", c.color.clone().unwrap_or_default()),
+                ClipKind::Shape => format!(
+                    "shape {}",
+                    c.shape.as_ref().map(|s| s.kind.name()).unwrap_or("")
+                ),
                 ClipKind::Adjust => "adjustment".into(),
             };
             let _ = write!(out, "  {} {:.2}-{:.2} {}", c.id, c.start, c.end(), what);

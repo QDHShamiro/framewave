@@ -201,6 +201,9 @@ pub struct Pipes {
     pub blend: wgpu::RenderPipeline,
     pub pack_layout: wgpu::BindGroupLayout,
     pub pack: wgpu::RenderPipeline,
+    /// Draws a vector shape into an empty layer texture.
+    pub shape_layout: wgpu::BindGroupLayout,
+    pub shape: wgpu::RenderPipeline,
     pub plugin_layout: wgpu::BindGroupLayout,
     plugins: HashMap<String, (u64, Option<wgpu::RenderPipeline>)>,
 }
@@ -236,6 +239,8 @@ impl Pipes {
         let yuv_src = format!("{}{}", shaders::VS, shaders::YUV);
         let comp_src = format!("{}{}", shaders::VS, shaders::COMPOSITE);
         let pack_src = format!("{}{}", shaders::VS, shaders::PACK);
+        let shape_layout = layout(&[uni_entry(0)]);
+        let shape_src = format!("{}{}", shaders::VS, shaders::SHAPE);
         let cp = |b| pipeline(gpu, &comp_src, &comp_layout, "vs", "fs", RGBA, b);
         Pipes {
             yuv: pipeline(gpu, &yuv_src, &yuv_layout, "vs", "fs", RGBA, None),
@@ -250,6 +255,8 @@ impl Pipes {
             blend: pipeline(gpu, &blend_src, &blend_layout, "vs", "fs", RGBA, None),
             blend_layout,
             pack: pipeline(gpu, &pack_src, &pack_layout, "vs", "fs", R8, None),
+            shape: pipeline(gpu, &shape_src, &shape_layout, "vs", "fs", RGBA, None),
+            shape_layout,
             sampler,
             yuv_layout,
             comp_layout,

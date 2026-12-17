@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp, setup, vision};
+use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp, setup, shape, vision};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -56,6 +56,7 @@ tools! {
     Redo(edit::RedoArgs) => "redo", edit::redo;
     Add(edit::AddArgs) => "add", edit::add;
     Text(edit::TextArgs) => "text", edit::text;
+    Shape(shape::ShapeArgs) => "shape", shape::shape;
     Split(edit::SplitArgs) => "split", edit::split;
     Trim(edit::TrimArgs) => "trim", edit::trim;
     Move(edit::MoveArgs) => "move", edit::move_clip;
