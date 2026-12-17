@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::model::{ClipKind, Project, TrackKind};
+use crate::model::{Clip, ClipKind, Project, TrackKind};
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 pub struct Issue {
@@ -133,7 +133,33 @@ pub fn validate(p: &Project) -> Vec<Issue> {
             }
         }
     }
+    out.extend(
+        p.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter_map(baked_range),
+    );
     out
+}
+
+/// Warns when a clip uses source time outside its baked `enhance` copy,
+/// for example after it was trimmed longer.
+fn baked_range(c: &Clip) -> Option<Issue> {
+    let e = c.enhance.as_ref().filter(|e| e.length > 0.0)?;
+    let (a, b) = (c.source_time(c.start), c.source_time(c.end()));
+    let (lo, hi) = (a.min(b), a.max(b));
+    if lo >= -1e-3 && hi <= e.length + 1e-3 {
+        return None;
+    }
+    Some(Issue {
+        level: Level::Warning,
+        clip: Some(c.id.clone()),
+        message: format!(
+            "clip {} uses {lo:.2}..{hi:.2}s of its enhanced copy, which covers 0..{:.2}s; \
+             run enhance on it again (framewave enhance <project> --clip {})",
+            c.id, e.length, c.id
+        ),
+    })
 }
 
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` to straight RGBA in 0..1.
@@ -162,7 +188,29 @@ pub fn parse_color(s: &str) -> Option<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Clip;
+    use crate::model::Enhance;
+
+    #[test]
+    fn warns_outside_enhanced_copy() {
+        let mut p = Project::default();
+        let mut c = Clip::media("baked.mkv", 0.0, 2.0);
+        c.id = "c1".into();
+        c.in_point = 1.0;
+        c.enhance = Some(Enhance {
+            source: "a.mp4".into(),
+            offset: 4.0,
+            length: 4.0,
+            ..Default::default()
+        });
+        p.tracks[0].clips.push(c);
+        let baked = |p: &Project| validate(p).iter().any(|i| i.message.contains("enhanced"));
+        assert!(!baked(&p));
+        p.tracks[0].clips[0].duration = 3.5;
+        assert!(baked(&p), "1..4.5 s leaves the 4 s copy");
+        p.tracks[0].clips[0].duration = 2.0;
+        p.tracks[0].clips[0].in_point = -0.5;
+        assert!(baked(&p), "a negative in leaves the copy too");
+    }
 
     #[test]
     fn finds_problems() {

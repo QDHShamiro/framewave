@@ -1,0 +1,17 @@
+id = "sharpen"
+name = "Sharpen"
+kind = "effect"
+description = "Natural sharpening (port of AMD FidelityFX FSR1 RCAS, MIT). Sharpens soft detail more than hard edges, backs off on noise, and keeps halos within the limit."
+tags = ["sharp", "detail", "crisp", "rcas", "enhance"]
+[[param]]
+id = "amount"
+label = "Amount"
+default = 0.3
+min = 0.0
+max = 1.0
+[[param]]
+id = "halo"
+label = "Halo limit (overshoot past the local range)"
+default = 0.03
+min = 0.0
+max = 0.25

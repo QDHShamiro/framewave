@@ -120,6 +120,35 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 
 `framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.
 
+## Enhance
+
+`enhance` makes footage look and sound cleaner without the over-processed look. It first measures each clip (noise, softness, exposure, colour cast, banding, camera shake, audio noise floor, loudness, mains hum) and then fixes only what stands out, gently. Every step is also a flag, so you can do exactly what you want instead.
+
+```sh
+framewave enhance my.fw.json --dry-run              # measure and plan, change nothing
+framewave enhance my.fw.json                        # auto, every video clip
+framewave enhance my.fw.json --clip c1 --stabilize --fps 60
+framewave enhance my.fw.json --sharpen 0.3          # change one step, keep the others
+framewave enhance my.fw.json --off                  # back to the original
+```
+
+| Flag | What it does |
+|---|---|
+| `--auto` | Measure and plan every step (the default without step flags); step flags then override the plan |
+| `--denoise off\|light\|medium\|strong` | Denoise (hqdn3d; nlmeans for strong) as strong as the noise measured at full size |
+| `--sharpen 0..1` | Natural sharpening (RCAS) that backs off on noise and limits halos |
+| `--deband` | Smooths 8-bit banding in skies and walls; hard edges stay |
+| `--color auto\|off` | White balance in linear light (at most ±10 %), black and white points, a little saturation when the picture is flat |
+| `--stabilize` | Two-pass vidstab with smoothing and a small zoom to hide the edges (deshake when vidstab is missing) |
+| `--fps 60` | New frames by motion interpolation; never automatic. Set the project to 60 fps to see them |
+| `--audio clean\|off` | 80 Hz high-pass for speech, notches for 50/60 Hz hum, noise reduction when the noise floor is high |
+| `--loudness -14` | Two-pass loudness normalisation to a LUFS target |
+| `--clip c1` / `--off` / `--dry-run` | One clip / restore the original / plan only |
+
+Sharpen, deband and colour become GPU effects on the clip (`sharpen`, `deband`, `levels`), so you can fine-tune them later. Denoise, stabilise, new frames and audio clean-up are baked once by FFmpeg into `.framewave/enhanced/<hash>.mkv` (H.264 CRF 14, FLAC audio), only for the part of the clip in use plus 1 s on each side. The clip keeps its original file in `enhance`: a new run starts from the source, the same settings reuse the baked file, and `--off` restores media, in point and effects exactly. Each run is one undo step, and `validate` warns when a trimmed clip leaves the baked part. The answer lists the measurements, every planned step with its reason, and how long baking took.
+
+The `sharpen` plugin is a port of RCAS from AMD FidelityFX Super Resolution 1, MIT licence, Copyright (c) 2021 Advanced Micro Devices, Inc. (see `plugins/sharpen/LICENSE`).
+
 ## The project file
 
 ```json
