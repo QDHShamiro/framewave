@@ -40,6 +40,9 @@ pub struct Settings {
     pub background: String,
     #[serde(default = "sample_rate")]
     pub sample_rate: u32,
+    /// Motion blur from movement, on by default.
+    #[serde(default, skip_serializing_if = "MotionBlur::is_default")]
+    pub motion_blur: MotionBlur,
 }
 
 fn black() -> String {
@@ -57,7 +60,57 @@ impl Default for Settings {
             fps: 30.0,
             background: black(),
             sample_rate: 48_000,
+            motion_blur: MotionBlur::default(),
         }
+    }
+}
+
+/// Motion blur from movement, like After Effects: a clip that moves, turns
+/// or zooms is drawn several times across the shutter and averaged. Clips
+/// that stand still cost nothing extra.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MotionBlur {
+    #[serde(default = "yes")]
+    pub on: bool,
+    /// Shutter angle in degrees: 180 = film look, 360 = longest smear.
+    #[serde(default = "half_turn")]
+    pub angle: f64,
+    /// Most samples per frame; 0 = automatic (more for faster moves, max 32).
+    #[serde(default, skip_serializing_if = "is_zero_u")]
+    pub samples: u32,
+}
+
+fn yes() -> bool {
+    true
+}
+fn half_turn() -> f64 {
+    180.0
+}
+fn is_zero_u(v: &u32) -> bool {
+    *v == 0
+}
+
+impl Default for MotionBlur {
+    fn default() -> Self {
+        MotionBlur {
+            on: true,
+            angle: 180.0,
+            samples: 0,
+        }
+    }
+}
+
+impl MotionBlur {
+    pub fn is_default(&self) -> bool {
+        *self == MotionBlur::default()
+    }
+
+    /// Shutter length in seconds at `fps` (0 when off).
+    pub fn shutter(&self, fps: f64) -> f64 {
+        if !self.on || fps <= 0.0 {
+            return 0.0;
+        }
+        self.angle.clamp(0.0, 720.0) / 360.0 / fps
     }
 }
 
@@ -144,6 +197,10 @@ pub struct Clip {
     /// Ready-made in / out / loop animation (pop, slide, bounce, pulse...).
     #[serde(default, skip_serializing_if = "Animate::is_empty")]
     pub animate: Animate,
+    /// Motion blur for this clip: `false` turns it off, `true` turns it on
+    /// even when the project has it off. Unset = like the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion_blur: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
@@ -169,6 +226,7 @@ impl Clip {
             muted: false,
             blend: Blend::Normal,
             animate: Animate::default(),
+            motion_blur: None,
             name: None,
         }
     }

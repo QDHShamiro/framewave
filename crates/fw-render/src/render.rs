@@ -10,7 +10,8 @@ use fw_plugins::{PluginKind, Registry};
 
 use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
 use crate::media::MediaCache;
-use crate::pipes::{Pipes, Res, bind_group, clear, pass};
+use crate::pipes::{ACC, Pipes, Res, bind_group, clear, pass};
+use crate::shutter::{self, Place, fade};
 use crate::text::{Fonts, glyph_looks, rasterize};
 
 #[derive(Debug, Clone)]
@@ -55,6 +56,8 @@ pub struct Renderer {
     canvas: (u32, u32),
     /// Project size and frame rate (HTML pages are laid out at this size).
     layout: (u32, u32, f64),
+    /// Motion blur of the project being drawn: on, shutter seconds, max samples.
+    blur: (bool, f64, u32),
 }
 
 fn even(v: f64) -> u32 {
@@ -86,15 +89,30 @@ fn fw_uniform(sz: wgpu::Extent3d, c: &Clip, local: f64) -> [f32; 8] {
     ]
 }
 
-fn fade(c: &Clip, local: f64) -> f64 {
-    let mut a = 1.0;
-    if c.fade_in > 0.0 {
-        a *= (local / c.fade_in).clamp(0.0, 1.0);
-    }
-    if c.fade_out > 0.0 {
-        a *= ((c.duration - local) / c.fade_out).clamp(0.0, 1.0);
-    }
-    a
+/// Uniform of the composite and blend shaders: target size, layer size,
+/// centre, rotation, opacity and crop.
+fn comp_uniform(
+    ts: wgpu::Extent3d,
+    size: [f64; 2],
+    center: [f64; 2],
+    rot: f64,
+    opacity: f64,
+    crop: [f64; 4],
+) -> [f32; 12] {
+    [
+        ts.width as f32,
+        ts.height as f32,
+        size[0] as f32,
+        size[1] as f32,
+        center[0] as f32,
+        center[1] as f32,
+        rot as f32,
+        opacity.clamp(0.0, 1.0) as f32,
+        crop[0] as f32,
+        crop[1] as f32,
+        crop[2] as f32,
+        crop[3] as f32,
+    ]
 }
 
 fn premul(c: [f32; 4]) -> [f64; 4] {
@@ -136,6 +154,7 @@ impl Renderer {
             warnings: BTreeSet::new(),
             canvas: (2, 2),
             layout: (2, 2, 30.0),
+            blur: (false, 0.0, 0),
         })
     }
 
@@ -184,6 +203,12 @@ impl Renderer {
             p.settings.height.max(2),
             p.settings.fps,
         );
+        let mb = &p.settings.motion_blur;
+        let open = fw_core::MotionBlur {
+            on: true,
+            ..mb.clone()
+        };
+        self.blur = (mb.on, open.shutter(p.settings.fps), mb.samples);
         let (w, h) = self.canvas;
         if w > self.gpu.max_texture || h * 3 / 2 > self.gpu.max_texture {
             anyhow::bail!(
@@ -313,9 +338,8 @@ impl Renderer {
         target: &wgpu::Texture,
     ) -> Result<()> {
         let local = t - c.start;
-        let tr = &c.transform;
         let pose = c.animate.pose(local, c.duration);
-        let opacity = tr.opacity.at(local) * fade(c, local) * pose.opacity;
+        let opacity = c.transform.opacity.at(local) * fade(c, local) * pose.opacity;
         if opacity <= 0.0 {
             return Ok(());
         }
@@ -354,26 +378,85 @@ impl Renderer {
         if pose.blur > 0.5 {
             layer = self.motion_blur(enc, c, local, layer, pose.blur * s)?;
         }
-        let k = tr.scale.at(local) * pose.scale;
-        let size = [layer.size.0 * k, layer.size.1 * k];
-        let center = [
-            w as f64 / 2.0 + tr.x.at(local) * s + pose.dx * w as f64,
-            h as f64 / 2.0 + tr.y.at(local) * s + pose.dy * h as f64,
-        ];
-        let rot = (tr.rotation.at(local) + pose.rot).to_radians();
-        let crop = [0, 1, 2, 3].map(|i| tr.crop[i].max(pose.crop[i]).clamp(0.0, 1.0));
+        let (size, canvas) = (layer.size, self.canvas);
+        let at = move |x: f64| shutter::place(c, x, size, canvas, s);
+        let times = self.shutter_times(c, local, at);
+        if times.len() < 2 {
+            let p = at(local);
+            self.composite(
+                enc,
+                &layer.tex,
+                target,
+                p.size,
+                p.center,
+                p.rot,
+                p.opacity,
+                p.crop,
+                Some(c.blend),
+            );
+            return Ok(());
+        }
+        // Motion blur: add the layer at every sample time into a float
+        // canvas, then lay the average down with the clip's blend mode.
+        let acc = self.pool.take(&self.gpu, w, h, ACC);
+        clear(enc, &acc, [0.0; 4]);
+        let weight = 1.0 / times.len() as f64;
+        for x in times {
+            let p = at(x);
+            self.accumulate(enc, &layer.tex, &acc, &p, p.opacity * weight);
+        }
+        let full = [w as f64, h as f64];
         self.composite(
             enc,
-            &layer.tex,
+            &acc,
             target,
-            size,
-            center,
-            rot,
-            opacity,
-            crop,
+            full,
+            [full[0] / 2.0, full[1] / 2.0],
+            0.0,
+            1.0,
+            [0.0; 4],
             Some(c.blend),
         );
         Ok(())
+    }
+
+    /// Local times to draw `c` at for motion blur: just `local` when blur
+    /// is off or the clip barely moves during the shutter.
+    fn shutter_times(&self, c: &Clip, local: f64, at: impl Fn(f64) -> Place) -> Vec<f64> {
+        let (on, shutter, max) = self.blur;
+        if !c.motion_blur.unwrap_or(on) || shutter <= 0.0 {
+            return vec![local];
+        }
+        let edge = |d: f64| at((local + d).clamp(0.0, c.duration.max(0.0)));
+        let (a, m, b) = (edge(-shutter / 2.0), at(local), edge(shutter / 2.0));
+        let travel = a.travel(&b).max(2.0 * a.travel(&m).max(m.travel(&b)));
+        match shutter::samples(travel, max) {
+            n if n < 2 => vec![local],
+            n => shutter::times(local, shutter, n, c.duration),
+        }
+    }
+
+    /// Adds `src` placed at `p` into the float canvas `acc`.
+    fn accumulate(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        src: &wgpu::Texture,
+        acc: &wgpu::Texture,
+        p: &Place,
+        opacity: f64,
+    ) {
+        let u = comp_uniform(acc.size(), p.size, p.center, p.rot, opacity, p.crop);
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.comp_layout,
+            &[
+                Res::Uni(&ub, uo, 48),
+                Res::Tex(src),
+                Res::Samp(&self.pipes.sampler),
+            ],
+        );
+        pass(enc, acc, &self.pipes.accum, &bg, None);
     }
 
     /// Media file to decode, its info and the decode size.
@@ -653,25 +736,11 @@ impl Renderer {
         crop: [f64; 4],
         blend: Option<Blend>,
     ) {
-        let ts = target.size();
         if let Some(mode) = blend.and_then(|b| b.shader_mode()) {
             self.composite_mixed(enc, src, target, [size, center], rot, opacity, crop, mode);
             return;
         }
-        let u: [f32; 12] = [
-            ts.width as f32,
-            ts.height as f32,
-            size[0] as f32,
-            size[1] as f32,
-            center[0] as f32,
-            center[1] as f32,
-            rot as f32,
-            opacity.clamp(0.0, 1.0) as f32,
-            crop[0] as f32,
-            crop[1] as f32,
-            crop[2] as f32,
-            crop[3] as f32,
-        ];
+        let u = comp_uniform(target.size(), size, center, rot, opacity, crop);
         let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
         let bg = bind_group(
             &self.gpu,
@@ -702,20 +771,7 @@ impl Renderer {
         let ts = target.size();
         let back = self.pool.take(&self.gpu, ts.width, ts.height, RGBA);
         enc.copy_texture_to_texture(target.as_image_copy(), back.as_image_copy(), ts);
-        let f: [f32; 12] = [
-            ts.width as f32,
-            ts.height as f32,
-            size[0] as f32,
-            size[1] as f32,
-            center[0] as f32,
-            center[1] as f32,
-            rot as f32,
-            opacity.clamp(0.0, 1.0) as f32,
-            crop[0] as f32,
-            crop[1] as f32,
-            crop[2] as f32,
-            crop[3] as f32,
-        ];
+        let f = comp_uniform(ts, size, center, rot, opacity, crop);
         let mut u = [0u32; 16];
         for (d, v) in u.iter_mut().zip(f) {
             *d = v.to_bits();

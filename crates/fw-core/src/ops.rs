@@ -119,7 +119,7 @@ pub enum Op {
     RemoveTransition {
         clip: String,
     },
-    /// Canvas size, frame rate or background colour.
+    /// Canvas size, frame rate, background colour or motion blur.
     SetSettings {
         #[serde(default)]
         width: Option<u32>,
@@ -129,6 +129,15 @@ pub enum Op {
         fps: Option<f64>,
         #[serde(default)]
         background: Option<String>,
+        /// Motion blur from movement on or off.
+        #[serde(default)]
+        motion_blur: Option<bool>,
+        /// Shutter angle in degrees (180 film look, 360 longest).
+        #[serde(default)]
+        shutter_angle: Option<f64>,
+        /// Most motion blur samples per frame (0 = automatic).
+        #[serde(default)]
+        blur_samples: Option<u32>,
     },
     AddMarker {
         t: f64,
@@ -394,8 +403,23 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             height,
             fps,
             background,
+            motion_blur,
+            shutter_angle,
+            blur_samples,
         } => {
             let s = &mut p.settings;
+            if let Some(on) = motion_blur {
+                s.motion_blur.on = *on;
+            }
+            if let Some(a) = shutter_angle {
+                if !(0.0..=720.0).contains(a) {
+                    bail!("shutter_angle must be between 0 and 720 degrees");
+                }
+                s.motion_blur.angle = *a;
+            }
+            if let Some(n) = blur_samples {
+                s.motion_blur.samples = (*n).min(64);
+            }
             if let Some(w) = width {
                 s.width = even(*w);
             }

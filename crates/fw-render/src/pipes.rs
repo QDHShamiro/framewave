@@ -10,6 +10,9 @@ use fw_plugins::Plugin;
 use crate::gpu::{Gpu, R8, RGBA};
 use crate::shaders;
 
+/// Float canvas that motion blur samples are added into.
+pub const ACC: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
 fn tex_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -120,6 +123,31 @@ fn pipeline(
     format: wgpu::TextureFormat,
     blend: Option<Blend>,
 ) -> wgpu::RenderPipeline {
+    pipeline_with(gpu, src, layout, [vs, fs], format, blend_state(blend))
+}
+
+/// Pure addition of colour and alpha, for summing motion blur samples.
+const SUM: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+fn pipeline_with(
+    gpu: &Gpu,
+    src: &str,
+    layout: &wgpu::BindGroupLayout,
+    [vs, fs]: [&str; 2],
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
     let module = gpu
         .device
         .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -152,7 +180,7 @@ fn pipeline(
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: blend_state(blend),
+                    blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -167,6 +195,8 @@ pub struct Pipes {
     pub yuv: wgpu::RenderPipeline,
     pub comp_layout: wgpu::BindGroupLayout,
     comp: [wgpu::RenderPipeline; 5],
+    /// Adds a placed layer into an `ACC` canvas (motion blur).
+    pub accum: wgpu::RenderPipeline,
     pub blend_layout: wgpu::BindGroupLayout,
     pub blend: wgpu::RenderPipeline,
     pub pack_layout: wgpu::BindGroupLayout,
@@ -216,6 +246,7 @@ impl Pipes {
                 cp(Some(Blend::Multiply)),
                 cp(None),
             ],
+            accum: pipeline_with(gpu, &comp_src, &comp_layout, ["vs", "fs"], ACC, Some(SUM)),
             blend: pipeline(gpu, &blend_src, &blend_layout, "vs", "fs", RGBA, None),
             blend_layout,
             pack: pipeline(gpu, &pack_src, &pack_layout, "vs", "fs", R8, None),

@@ -8,6 +8,7 @@ pub mod html;
 pub mod mcp;
 pub mod media;
 pub mod meta;
+pub mod motion_blur;
 pub mod pro;
 pub mod ramp;
 pub mod store;
