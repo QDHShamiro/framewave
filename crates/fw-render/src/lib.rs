@@ -2,6 +2,7 @@
 //! plugins, composites layers and feeds the encoder. Headless, so the same
 //! code serves the desktop preview, the CLI and AI agents.
 
+mod edt;
 pub mod export;
 pub mod gpu;
 pub mod media;

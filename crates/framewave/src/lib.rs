@@ -2,6 +2,7 @@
 //! server and the desktop app, so people and AI agents edit the same way.
 
 pub mod ai;
+pub mod animate;
 pub mod edit;
 pub mod mcp;
 pub mod media;

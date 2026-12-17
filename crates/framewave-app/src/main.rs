@@ -144,10 +144,16 @@ async fn tool(state: State<'_, App>, name: String, mut args: Value) -> Res<Value
     if args.get("project").is_none() {
         args["project"] = json!(path);
     }
-    tauri::async_runtime::spawn_blocking(move || framewave::tools::call(&name, args))
-        .await
-        .map_err(err)?
-        .map_err(err)
+    // One edit at a time: two quick clicks must not both load the old file
+    // and let the second save drop the first change.
+    static EDITS: Mutex<()> = Mutex::new(());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _one = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        framewave::tools::call(&name, args)
+    })
+    .await
+    .map_err(err)?
+    .map_err(err)
 }
 
 #[tauri::command]

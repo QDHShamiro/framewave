@@ -9,11 +9,11 @@ Start the MCP server with `framewave mcp`. You can also call the same tools as `
 Work loop:
 
 1. **Start.** `new <project.fw.json> --media a.mp4 b.mp4` sets size and fps from the first video. Use `--preset vertical|square|portrait|uhd` for another shape. For an existing project, run `info` first: it shows one short line per clip, with ids like `c3`, and any problems.
-2. **Edit.** Use the small tools: `split`, `trim`, `cut`, `delete`, `move`, `text`, `effect`, `transition`, `set`, `keyframe`. Use `apply` to send many ops in one step, which is also one undo. `keyframe --remove` deletes a key; eases are linear, in, out, in_out, sine, circ, back, expo, bounce, elastic, hold. `framewave schema ops` lists every op.
+2. **Edit.** Use the small tools: `split`, `trim`, `cut`, `delete`, `move`, `text`, `effect`, `transition`, `set`, `keyframe`. Use `apply` to send many ops in one step, which is also one undo. `keyframe --remove` deletes a key; eases are linear, in, out, in_out, sine, circ, back, expo, bounce, elastic, hold. `animate <clip> --in pop --out fade --loop pulse --text karaoke` adds ready-made animations (`none` removes one; a wrong name lists the valid ones). `framewave schema ops` lists every op.
 3. **Smart helpers.**
    - `silence`: cut pauses.
    - `transcribe`, then `cut-words`: edit by text. Use `--phrase "..."`, `--words 12-15` or `--fillers`.
-   - `captions`: burn in captions.
+   - `captions`: burn in captions. `--words karaoke` lights up each word as it is spoken.
    - `reframe`: make it vertical.
    - `beats` and `beatcut`: cut to music.
    - `look`: zoom and flash on the beat.

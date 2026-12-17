@@ -2,6 +2,7 @@
   import { app, run, selectedClip } from "./state.svelte";
   import { clipKind, clipLabel, num } from "./types";
   import AnimField from "./AnimField.svelte";
+  import AnimPresets from "./AnimPresets.svelte";
 
   const sel = $derived(selectedClip());
   const effects = $derived(app.plugins.filter((p) => p.kind === "effect"));
@@ -97,6 +98,13 @@
         </select>
       </label>
     </div>
+
+    {#if clipKind(c) !== "adjust" && sel.track.kind === "video"}
+      <div class="group">
+        <h3>Animation</h3>
+        <AnimPresets clip={c} />
+      </div>
+    {/if}
 
     <div class="group">
       <h3>Sound</h3>

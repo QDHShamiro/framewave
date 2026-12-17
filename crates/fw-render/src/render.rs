@@ -11,7 +11,7 @@ use fw_plugins::{PluginKind, Registry};
 use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
 use crate::media::MediaCache;
 use crate::pipes::{Pipes, Res, bind_group, clear, pass};
-use crate::text::{Fonts, rasterize};
+use crate::text::{Fonts, glyph_looks, rasterize};
 
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -63,6 +63,25 @@ fn seed(id: &str) -> f32 {
     let mut h = DefaultHasher::new();
     id.hash(&mut h);
     (h.finish() % 10_000) as f32 / 100.0
+}
+
+/// The `fw` uniform every plugin gets: size, clip time, progress, length, seed.
+fn fw_uniform(sz: wgpu::Extent3d, c: &Clip, local: f64) -> [f32; 8] {
+    let prog = if c.duration > 0.0 {
+        (local / c.duration) as f32
+    } else {
+        0.0
+    };
+    [
+        sz.width as f32,
+        sz.height as f32,
+        local as f32,
+        prog,
+        c.duration as f32,
+        seed(&c.id),
+        0.0,
+        0.0,
+    ]
 }
 
 fn fade(c: &Clip, local: f64) -> f64 {
@@ -287,7 +306,8 @@ impl Renderer {
     ) -> Result<()> {
         let local = t - c.start;
         let tr = &c.transform;
-        let opacity = tr.opacity.at(local) * fade(c, local);
+        let pose = c.animate.pose(local, c.duration);
+        let opacity = tr.opacity.at(local) * fade(c, local) * pose.opacity;
         if opacity <= 0.0 {
             return Ok(());
         }
@@ -321,16 +341,19 @@ impl Renderer {
         let Some(layer) = self.clip_layer(enc, c, t)? else {
             return Ok(());
         };
-        let layer = self.effects(enc, c, local, layer)?;
+        let mut layer = self.effects(enc, c, local, layer)?;
         let s = self.opts.scale;
-        let k = tr.scale.at(local);
+        if pose.blur > 0.5 {
+            layer = self.motion_blur(enc, c, local, layer, pose.blur * s)?;
+        }
+        let k = tr.scale.at(local) * pose.scale;
         let size = [layer.size.0 * k, layer.size.1 * k];
         let center = [
-            w as f64 / 2.0 + tr.x.at(local) * s,
-            h as f64 / 2.0 + tr.y.at(local) * s,
+            w as f64 / 2.0 + tr.x.at(local) * s + pose.dx * w as f64,
+            h as f64 / 2.0 + tr.y.at(local) * s + pose.dy * h as f64,
         ];
-        let rot = tr.rotation.at(local).to_radians();
-        let crop = tr.crop.map(|v| v.clamp(0.0, 1.0));
+        let rot = (tr.rotation.at(local) + pose.rot).to_radians();
+        let crop = [0, 1, 2, 3].map(|i| tr.crop[i].max(pose.crop[i]).clamp(0.0, 1.0));
         self.composite(
             enc,
             &layer.tex,
@@ -405,7 +428,7 @@ impl Renderer {
                     return Ok(None);
                 };
                 let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
-                let extra = if c.effects.is_empty() {
+                let extra = if c.effects.is_empty() && !c.animate.blurs() {
                     0.0
                 } else {
                     style.size * s * grow * 0.6
@@ -426,6 +449,11 @@ impl Renderer {
                     extra.to_bits(),
                 )
                     .hash(&mut hsh);
+                let looks = glyph_looks(style, t - c.start, c.duration);
+                for g in &looks {
+                    let q = |v: f32| (v * 64.0).round() as i32;
+                    (q(g.alpha), q(g.scale), q(g.dy), g.lit).hash(&mut hsh);
+                }
                 let key = hsh.finish();
                 if !self.texts.contains_key(&key) {
                     let (font, found) = self.fonts.get(&style.font, &self.base);
@@ -435,8 +463,14 @@ impl Renderer {
                             c.id, style.font
                         ));
                     }
-                    let img =
-                        rasterize(style, &font, (s * grow) as f32, max_w as f32, extra as f32);
+                    let img = rasterize(
+                        style,
+                        &font,
+                        (s * grow) as f32,
+                        max_w as f32,
+                        extra as f32,
+                        &looks,
+                    );
                     let tex = self.gpu.texture(img.width, img.height, RGBA);
                     self.gpu.upload(&tex, &img.rgba, img.width * 4);
                     if self.texts.len() > 256 {
@@ -506,25 +540,34 @@ impl Renderer {
             };
             let sz = layer.tex.size();
             let out = self.pool.take(&self.gpu, sz.width, sz.height, RGBA);
-            let prog = if c.duration > 0.0 {
-                (local / c.duration) as f32
-            } else {
-                0.0
-            };
-            let fw = [
-                sz.width as f32,
-                sz.height as f32,
-                local as f32,
-                prog,
-                c.duration as f32,
-                seed(&c.id),
-                0.0,
-                0.0,
-            ];
+            let fw = fw_uniform(sz, c, local);
             let params = plugin.param_values(&|id| e.params.get(id).map(|a| a.at(local)));
             if self.run_plugin(enc, &plugin, &layer.tex, &layer.tex, &out, fw, params)? {
                 layer.tex = out;
             }
+        }
+        Ok(layer)
+    }
+
+    /// Blur from an in/out animation (blur, whip), `radius` in canvas pixels.
+    fn motion_blur(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        c: &Clip,
+        local: f64,
+        mut layer: Layer,
+        radius: f64,
+    ) -> Result<Layer> {
+        let Some(plugin) = self.registry.get("blur").cloned() else {
+            return Ok(layer);
+        };
+        let sz = layer.tex.size();
+        let out = self.pool.take(&self.gpu, sz.width, sz.height, RGBA);
+        let fw = fw_uniform(sz, c, local);
+        let r = radius * sz.width as f64 / layer.size.0.max(1.0);
+        let params = plugin.param_values(&|id| (id == "radius").then_some(r.min(80.0)));
+        if self.run_plugin(enc, &plugin, &layer.tex, &layer.tex, &out, fw, params)? {
+            layer.tex = out;
         }
         Ok(layer)
     }

@@ -769,7 +769,7 @@ pub fn apply(a: ApplyArgs) -> Result<Value> {
     run_ops(&a.project, &a.ops.0, "apply")
 }
 
-fn run_ops(project: &Path, ops: &[Op], label: &str) -> Result<Value> {
+pub(crate) fn run_ops(project: &Path, ops: &[Op], label: &str) -> Result<Value> {
     let mut doc = Doc::open(project)?;
     let applied = doc.edit(ops, label)?;
     Ok(doc.report(&applied))

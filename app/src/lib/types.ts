@@ -22,6 +22,11 @@ export interface Clip {
   transition?: { plugin: string; duration: number };
   muted?: boolean;
   blend?: string;
+  animate?: {
+    in?: { preset: string; duration: number; amount?: number };
+    out?: { preset: string; duration: number; amount?: number };
+    loop?: { preset: string; period: number; amount?: number };
+  };
   name?: string;
 }
 

@@ -4,6 +4,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::anim::Anim;
+use crate::motion::Animate;
+use crate::text_motion::TextAnim;
 
 pub const FORMAT_VERSION: u32 = 1;
 
@@ -139,6 +141,9 @@ pub struct Clip {
     pub muted: bool,
     #[serde(default, skip_serializing_if = "Blend::is_normal")]
     pub blend: Blend,
+    /// Ready-made in / out / loop animation (pop, slide, bounce, pulse...).
+    #[serde(default, skip_serializing_if = "Animate::is_empty")]
+    pub animate: Animate,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
@@ -163,6 +168,7 @@ impl Clip {
             fade_out: 0.0,
             muted: false,
             blend: Blend::Normal,
+            animate: Animate::default(),
             name: None,
         }
     }
@@ -331,6 +337,9 @@ pub struct TextStyle {
     pub uppercase: bool,
     #[serde(default, skip_serializing_if = "Align::is_center")]
     pub align: Align,
+    /// Letter-by-letter or word-by-word animation (typewriter, karaoke...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anim: Option<TextAnim>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -371,6 +380,7 @@ impl TextStyle {
             max_width: 0.0,
             uppercase: false,
             align: Align::Center,
+            anim: None,
         }
     }
 }
