@@ -38,7 +38,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: installers and CLI archive
         shell: bash
-        run: scripts/bundle.sh
+        run: bash scripts/bundle.sh
       - uses: actions/upload-artifact@v4
         with:
           name: framewave-${{ matrix.os }}
