@@ -145,9 +145,13 @@ export function animOf(c: Clip, path: string): Anim | undefined {
   return (c as unknown as Record<string, Anim>)[path];
 }
 
+/** Shape fields that take keys (`dash` is a plain list, so names are spelled out). */
+const SHAPE_ANIMS = ["width", "height", "radius", "stroke_width", "trim_start", "trim_end", "trim_offset"];
+
 /** Every animated path of a clip with its key times (for timeline diamonds). */
 export function clipKeyTimes(c: Clip): number[] {
-  const all: Anim[] = [c.speed, c.volume, ...Object.values(c.transform ?? {})].filter((a): a is Anim => Array.isArray(a));
+  const shape = SHAPE_ANIMS.map((f) => c.shape?.[f] as Anim | undefined);
+  const all: Anim[] = [c.speed, c.volume, ...Object.values(c.transform ?? {}), ...shape].filter((a): a is Anim => Array.isArray(a));
   for (const fx of c.effects ?? []) all.push(...Object.values(fx.params ?? {}).filter(Array.isArray));
   const times = new Set<number>();
   for (const a of all) for (const k of keys(a)) times.add(Math.round(k.t * 1000) / 1000);

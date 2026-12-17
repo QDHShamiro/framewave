@@ -5,7 +5,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::anim::{Anim, Ease};
-use crate::model::{Clip, EffectRef, Project, Track, TrackKind, TransitionRef};
+use crate::model::{Clip, EffectRef, Marker, Project, Track, TrackKind, TransitionRef};
+use crate::shape::ShapeStyle;
 
 /// One edit. The same list of ops is used by the CLI (`framewave edit`),
 /// the MCP server and the app, so people and AI agents edit the same way.
@@ -70,15 +71,16 @@ pub enum Op {
         ripple: bool,
     },
     /// Set any clip field by dotted path, e.g. `transform.scale`, `speed`,
-    /// `volume`, `text.content`, `muted`. The value is plain JSON.
+    /// `volume`, `text.content`, `shape.width`, `muted`. The value is plain
+    /// JSON.
     Set {
         clip: String,
         path: String,
         value: serde_json::Value,
     },
     /// Add or replace one keyframe on an animatable field (`transform.x`,
-    /// `transform.scale`, `speed`, `volume`, `effects.0.amount`, ...).
-    /// `t` is seconds from the clip start.
+    /// `transform.scale`, `speed`, `volume`, `effects.0.amount`,
+    /// `shape.trim_end`, ...). `t` is seconds from the clip start.
     Keyframe {
         clip: String,
         path: String,
@@ -144,6 +146,22 @@ pub enum Op {
         #[serde(default)]
         label: String,
     },
+    /// Add many markers at once, e.g. a beat grid. Tools set `auto` on the
+    /// markers they write.
+    AddMarkers {
+        markers: Vec<Marker>,
+    },
+    /// Remove the marker nearest to `t` (seconds), if one is within a frame.
+    RemoveMarker {
+        t: f64,
+    },
+    /// Remove markers by label: an exact label, a prefix ending in `*`
+    /// (`section:*`), or `all`. With `auto`, only markers a tool wrote.
+    ClearMarkers {
+        label: String,
+        #[serde(default)]
+        auto: bool,
+    },
 }
 
 fn yes() -> bool {
@@ -196,6 +214,22 @@ pub fn op_name(op: &Op) -> &'static str {
         Op::RemoveTransition { .. } => "remove_transition",
         Op::SetSettings { .. } => "set_settings",
         Op::AddMarker { .. } => "add_marker",
+        Op::AddMarkers { .. } => "add_markers",
+        Op::RemoveMarker { .. } => "remove_marker",
+        Op::ClearMarkers { .. } => "clear_markers",
+    }
+}
+
+/// True when a marker `label` matches `pattern`: `all` matches every
+/// marker, `prefix*` every label starting with `prefix`, anything else only
+/// that exact label.
+pub fn label_matches(label: &str, pattern: &str) -> bool {
+    if pattern == "all" {
+        return true;
+    }
+    match pattern.strip_suffix('*') {
+        Some(prefix) => label.starts_with(prefix),
+        None => label == pattern,
     }
 }
 
@@ -318,6 +352,9 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
         }
         Op::Set { clip, path, value } => {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
+            if path.starts_with("shape.") && c.shape.is_none() {
+                bail!("{path}: {}", not_shape(&c.id));
+            }
             let mut v = serde_json::to_value(&*c)?;
             set_path(&mut v, path, value.clone())?;
             let mut new: Clip = serde_json::from_value(v)
@@ -438,12 +475,31 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             a.changed.push("settings".into());
         }
         Op::AddMarker { t, label } => {
-            p.markers.push(crate::model::Marker {
+            let m = Marker {
                 t: *t,
                 label: label.clone(),
-            });
-            p.markers.sort_by(|a, b| a.t.total_cmp(&b.t));
+                auto: false,
+            };
+            add_markers(p, &[m])?;
             a.changed.push("markers".into());
+        }
+        Op::AddMarkers { markers } => {
+            add_markers(p, markers)?;
+            if !markers.is_empty() {
+                a.changed.push("markers".into());
+            }
+        }
+        Op::RemoveMarker { t } => {
+            remove_marker(p, *t)?;
+            a.changed.push("markers".into());
+        }
+        Op::ClearMarkers { label, auto } => {
+            let before = p.markers.len();
+            p.markers
+                .retain(|m| (*auto && !m.auto) || !label_matches(&m.label, label));
+            if p.markers.len() != before {
+                a.changed.push("markers".into());
+            }
         }
     }
     Ok(a)
@@ -451,6 +507,45 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
 
 fn even(v: u32) -> u32 {
     (v.max(2) / 2) * 2
+}
+
+/// Adds `markers`, keeping all markers in time order.
+fn add_markers(p: &mut Project, markers: &[Marker]) -> Result<()> {
+    if let Some(m) = markers.iter().find(|m| !m.t.is_finite() || m.t < 0.0) {
+        let which = match m.label.as_str() {
+            "" => String::new(),
+            l => format!(" for '{l}'"),
+        };
+        bail!("marker time must be 0 or more seconds, got {}{which}", m.t);
+    }
+    p.markers.extend_from_slice(markers);
+    p.markers.sort_by(|a, b| a.t.total_cmp(&b.t));
+    Ok(())
+}
+
+/// Removes the marker nearest to `t` if it is within one frame.
+fn remove_marker(p: &mut Project, t: f64) -> Result<()> {
+    if !t.is_finite() {
+        bail!("marker time must be a number of seconds, got {t}");
+    }
+    let tol = 1.0 / p.settings.fps.max(1.0);
+    let Some((i, m)) = p
+        .markers
+        .iter()
+        .enumerate()
+        .min_by(|x, y| (x.1.t - t).abs().total_cmp(&(y.1.t - t).abs()))
+    else {
+        bail!("the project has no markers to remove");
+    };
+    if (m.t - t).abs() > tol + EPS {
+        bail!(
+            "no marker within one frame ({tol:.3}s) of {t:.3}s; the nearest is '{}' at {:.3}s",
+            m.label,
+            m.t
+        );
+    }
+    p.markers.remove(i);
+    Ok(())
 }
 
 fn no_clip(id: &str) -> anyhow::Error {
@@ -486,6 +581,9 @@ fn shift_keys(c: &mut Clip, dt: f64) {
         for v in e.params.values_mut() {
             shift(v);
         }
+    }
+    if let Some(s) = &mut c.shape {
+        s.anims_mut().into_iter().for_each(shift);
     }
 }
 
@@ -667,10 +765,27 @@ fn anim_at_path<'a>(c: &'a mut Clip, path: &str) -> Result<&'a mut Anim> {
                 .entry(param.to_string())
                 .or_insert(Anim::Const(0.0))
         }
+        ["shape", field] => {
+            let Some(s) = c.shape.as_mut() else {
+                bail!("{path}: {}", not_shape(&c.id));
+            };
+            s.anim_mut(field).ok_or_else(|| {
+                anyhow!(
+                    "{path} cannot be animated (shapes animate {})",
+                    ShapeStyle::ANIMATED
+                        .map(|f| format!("shape.{f}"))
+                        .join(", ")
+                )
+            })?
+        }
         _ => bail!(
-            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity/anchor_x/anchor_y/shake or effects.N.param)"
+            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity/anchor_x/anchor_y/shake, effects.N.param or shape.width/height/radius/stroke_width/trim_start/trim_end/trim_offset)"
         ),
     })
+}
+
+fn not_shape(id: &str) -> String {
+    format!("clip {id} is not a shape clip (add one with the shape tool)")
 }
 
 #[cfg(test)]
@@ -914,5 +1029,202 @@ mod tests {
         assert!(apply(&mut p, &rm(1.5)).is_err());
         apply(&mut p, &rm(1.01)).unwrap();
         assert!(!p.clip("c1").unwrap().transform.scale.is_animated());
+    }
+
+    #[test]
+    fn markers_remove_within_a_frame_and_clear_by_label() {
+        let mut p = proj();
+        let ops: Vec<Op> = serde_json::from_str(
+            r#"[{"op":"add_marker","t":1,"label":"beat"},
+                {"op":"add_marker","t":2,"label":"downbeat"},
+                {"op":"add_marker","t":2,"label":"section:drop"},
+                {"op":"add_marker","t":3,"label":"section:calm"},
+                {"op":"add_marker","t":4,"label":"intro"}]"#,
+        )
+        .unwrap();
+        apply_all(&mut p, &ops).unwrap();
+        let labels =
+            |p: &Project| -> Vec<String> { p.markers.iter().map(|m| m.label.clone()).collect() };
+        // Within one frame (1/30 s) only.
+        let e = apply(&mut p, &Op::RemoveMarker { t: 1.05 }).unwrap_err();
+        assert!(e.to_string().contains("nearest is 'beat' at 1.000s"), "{e}");
+        // NaN is no time: it must not remove the first marker.
+        let e = apply(&mut p, &Op::RemoveMarker { t: f64::NAN }).unwrap_err();
+        assert!(e.to_string().contains("got NaN"), "{e}");
+        assert_eq!(p.markers.len(), 5);
+        let a = apply(&mut p, &Op::RemoveMarker { t: 1.02 }).unwrap();
+        assert_eq!(a.changed, ["markers"]);
+        assert_eq!(
+            labels(&p),
+            ["downbeat", "section:drop", "section:calm", "intro"]
+        );
+        let clear = |label: &str| Op::ClearMarkers {
+            label: label.into(),
+            auto: false,
+        };
+        let back: Op =
+            serde_json::from_str(r#"{"op":"clear_markers","label":"section:*"}"#).unwrap();
+        assert_eq!(back, clear("section:*"));
+        assert_eq!(op_name(&back), "clear_markers");
+        apply(&mut p, &back).unwrap();
+        assert_eq!(labels(&p), ["downbeat", "intro"]);
+        // An exact label does not match longer ones, and clearing nothing is fine.
+        let a = apply(&mut p, &clear("down")).unwrap();
+        assert!(a.changed.is_empty());
+        apply(&mut p, &clear("all")).unwrap();
+        assert!(p.markers.is_empty());
+        assert!(apply(&mut p, &Op::RemoveMarker { t: 1.0 }).is_err());
+        assert!(
+            apply(
+                &mut p,
+                &Op::AddMarker {
+                    t: -1.0,
+                    label: String::new()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn marker_edits_undo() {
+        let mut ed = crate::Editor::new(proj());
+        ed.edit(&[Op::AddMarker {
+            t: 1.0,
+            label: "beat".into(),
+        }])
+        .unwrap();
+        ed.edit(&[Op::ClearMarkers {
+            label: "all".into(),
+            auto: false,
+        }])
+        .unwrap();
+        assert!(ed.project().markers.is_empty());
+        assert!(ed.undo());
+        assert_eq!(ed.project().markers.len(), 1);
+    }
+
+    #[test]
+    fn auto_markers_clear_apart_from_your_own() {
+        let mut p = proj();
+        let ops: Vec<Op> = serde_json::from_str(
+            r#"[{"op":"add_marker","t":5,"label":"drop"},
+                {"op":"add_markers","markers":[
+                    {"t":2,"label":"drop","auto":true},
+                    {"t":1,"label":"beat","auto":true},
+                    {"t":5,"label":"beat","auto":true}]}]"#,
+        )
+        .unwrap();
+        let a = apply_all(&mut p, &ops).unwrap();
+        assert_eq!(a.changed, ["markers", "markers"]);
+        assert_eq!(op_name(&ops[1]), "add_markers");
+        let marks = |p: &Project| -> Vec<(f64, String, bool)> {
+            p.markers
+                .iter()
+                .map(|m| (m.t, m.label.clone(), m.auto))
+                .collect()
+        };
+        let m = |t: f64, l: &str, auto: bool| (t, l.to_string(), auto);
+        // One sort for the whole batch; your own marker keeps its place.
+        assert_eq!(
+            marks(&p),
+            [
+                m(1.0, "beat", true),
+                m(2.0, "drop", true),
+                m(5.0, "drop", false),
+                m(5.0, "beat", true)
+            ]
+        );
+        // `auto` leaves your own `drop` alone; without it, both go.
+        let clear = |label: &str, auto: bool| Op::ClearMarkers {
+            label: label.into(),
+            auto,
+        };
+        apply(&mut p, &clear("drop", true)).unwrap();
+        assert_eq!(
+            marks(&p),
+            [
+                m(1.0, "beat", true),
+                m(5.0, "drop", false),
+                m(5.0, "beat", true)
+            ]
+        );
+        apply(&mut p, &clear("all", false)).unwrap();
+        assert!(p.markers.is_empty());
+        // Your own markers never save `auto`; a bad time names the marker.
+        apply(&mut p, &ops[0]).unwrap();
+        let json = serde_json::to_string(&p.markers).unwrap();
+        assert_eq!(json, r#"[{"t":5.0,"label":"drop"}]"#);
+        let bad = Op::AddMarkers {
+            markers: vec![Marker {
+                t: f64::NAN,
+                label: "beat".into(),
+                auto: true,
+            }],
+        };
+        let e = apply(&mut p, &bad).unwrap_err();
+        assert!(e.to_string().contains("got NaN for 'beat'"), "{e}");
+    }
+
+    /// proj() plus a shape clip `c3` from 6 to 10 s.
+    fn with_shape() -> Project {
+        let mut p = proj();
+        let mut c = Clip::new(6.0, 4.0);
+        c.shape = Some(ShapeStyle::default());
+        apply(
+            &mut p,
+            &Op::AddClip {
+                track: "v1".into(),
+                clip: c,
+            },
+        )
+        .unwrap();
+        p
+    }
+
+    #[test]
+    fn shape_fields_take_keys_and_values() {
+        let mut p = with_shape();
+        let ops: Vec<Op> = serde_json::from_str(
+            r#"[{"op":"keyframe","clip":"c3","path":"shape.trim_end","t":0,"v":0},
+                {"op":"keyframe","clip":"c3","path":"shape.trim_end","t":2,"v":1,"ease":"easy_ease"},
+                {"op":"keyframe","clip":"c3","path":"shape.radius","t":1,"v":20},
+                {"op":"set","clip":"c3","path":"shape.width","value":300},
+                {"op":"set","clip":"c3","path":"shape.stroke_width","value":[{"t":0,"v":2},{"t":4,"v":10}]}]"#,
+        )
+        .unwrap();
+        apply_all(&mut p, &ops).unwrap();
+        let s = p.clip("c3").unwrap().shape.as_ref().unwrap();
+        assert!((s.trim_end.at(1.0) - 0.5).abs() < 1e-9);
+        assert!(s.width.is_const(300.0));
+        assert!((s.stroke_width.at(2.0) - 6.0).abs() < 1e-9);
+        // Splitting moves the right half's keys with it.
+        let right = split(&mut p, "c3", 7.0).unwrap().unwrap();
+        let r = p.clip(&right).unwrap().shape.as_ref().unwrap();
+        assert!((r.trim_end.at(0.0) - 0.5).abs() < 1e-9);
+        assert!((r.trim_end.at(1.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shape_paths_explain_mistakes() {
+        let mut p = with_shape();
+        let key = |clip: &str, path: &str| Op::Keyframe {
+            clip: clip.into(),
+            path: path.into(),
+            t: 0.0,
+            v: 1.0,
+            ease: Ease::Linear,
+        };
+        let e = apply(&mut p, &key("c1", "shape.width")).unwrap_err();
+        assert!(e.to_string().contains("not a shape clip"), "{e}");
+        let e = apply(&mut p, &key("c3", "shape.points")).unwrap_err();
+        assert!(e.to_string().contains("shape.trim_offset"), "{e}");
+        let set = Op::Set {
+            clip: "c1".into(),
+            path: "shape.width".into(),
+            value: serde_json::json!(10),
+        };
+        assert!(apply(&mut p, &set).is_err());
+        assert!(p.clip("c1").unwrap().shape.is_none());
     }
 }

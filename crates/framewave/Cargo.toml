@@ -29,6 +29,7 @@ fw-media.workspace = true
 fw-render.workspace = true
 fw-plugins.workspace = true
 fw-ai.workspace = true
+fw-vision.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

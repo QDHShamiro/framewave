@@ -66,6 +66,7 @@ mod tests {
         Marker {
             t,
             label: label.into(),
+            auto: false,
         }
     }
 

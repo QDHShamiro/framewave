@@ -48,7 +48,8 @@ fn cache() -> &'static Cache {
     C.get_or_init(Default::default)
 }
 
-/// Reads stream info with ffprobe. Cached per file (path + mtime + size).
+/// Reads stream info with ffprobe (SVGs are read directly). Cached per file
+/// (path + mtime + size).
 pub fn probe(path: &Path) -> Result<MediaInfo> {
     let meta = std::fs::metadata(path)
         .with_context(|| format!("media file not found: {}", path.display()))?;
@@ -81,6 +82,19 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
     {
         return Ok(info.clone());
     }
+    let info = if crate::svg::is_svg_path(path) {
+        crate::svg::probe(path, meta.len())?
+    } else {
+        ffprobe(path, meta.len())?
+    };
+    cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, (mtime, meta.len(), info.clone()));
+    Ok(info)
+}
+
+fn ffprobe(path: &Path, size: u64) -> Result<MediaInfo> {
     let out = proc::ffprobe()
         .args(["-print_format", "json", "-show_format", "-show_streams"])
         .arg(path)
@@ -94,12 +108,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         );
     }
     let v: serde_json::Value = serde_json::from_slice(&out.stdout)?;
-    let info = parse(path, &v, meta.len())?;
-    cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(key, (mtime, meta.len(), info.clone()));
-    Ok(info)
+    parse(path, &v, size)
 }
 
 fn num(v: &serde_json::Value) -> Option<f64> {

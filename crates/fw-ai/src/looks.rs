@@ -97,7 +97,7 @@ pub fn velocity(p: &Project, beats: &Beats) -> Result<Vec<Op>> {
             .filter(|&&t| t > c.start + 0.2 && t < c.end() - 0.2)
             .map(|&t| Op::Split {
                 clip: c.id.clone(),
-                at: crate::round(t),
+                at: crate::beats::cut_time(t, p.settings.fps, 0),
             })
             .rev()
             .collect();
