@@ -1,6 +1,11 @@
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use crate::model::{ClipKind, Project};
+use crate::model::{ClipKind, Marker, Project};
+
+/// Tool-written labels with more markers than this (a beat grid) are
+/// counted in the summary instead of listed.
+const LISTED: usize = 8;
 
 /// Short text view of the timeline: one line per clip. Uses far fewer
 /// tokens than the JSON, so AI agents read this first.
@@ -68,17 +73,66 @@ pub fn summary(p: &Project) -> String {
         }
     }
     if !p.markers.is_empty() {
-        let ms: Vec<String> = p
-            .markers
-            .iter()
-            .map(|m| format!("{:.2} {}", m.t, m.label))
-            .collect();
-        let _ = writeln!(out, "markers: {}", ms.join(" | "));
+        let _ = writeln!(out, "markers: {}", marker_list(p));
     }
     out
+}
+
+/// All markers on one line. Labels a tool wrote more than [`LISTED`]
+/// times, like the beat grid of `beats --mark`, show as counts.
+fn marker_list(p: &Project) -> String {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for m in p.markers.iter().filter(|m| m.auto) {
+        *counts.entry(m.label.as_str()).or_default() += 1;
+    }
+    let counted = |m: &Marker| m.auto && counts[m.label.as_str()] > LISTED;
+    let mut parts: Vec<String> = p
+        .markers
+        .iter()
+        .filter(|m| !counted(m))
+        .map(|m| format!("{:.2} {}", m.t, m.label))
+        .collect();
+    let grid: Vec<String> = counts
+        .iter()
+        .filter(|(_, n)| **n > LISTED)
+        .map(|(label, n)| format!("{n} {label}"))
+        .collect();
+    if !grid.is_empty() {
+        parts.push(format!("auto: {}", grid.join(", ")));
+    }
+    parts.join(" | ")
 }
 
 fn trim_num(v: f64) -> String {
     let s = format!("{v:.3}");
     s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_beat_grid_is_counted_not_listed() {
+        let mut p = Project::default();
+        let mark = |t: f64, label: &str, auto: bool| Marker {
+            t,
+            label: label.into(),
+            auto,
+        };
+        for i in 0..40 {
+            let label = if i % 4 == 0 { "downbeat" } else { "beat" };
+            p.markers.push(mark(i as f64 * 0.5, label, true));
+        }
+        p.markers.push(mark(8.0, "drop", true));
+        p.markers.push(mark(8.0, "drop", false));
+        p.markers.push(mark(9.0, "mine", false));
+        p.markers.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let s = summary(&p);
+        let line = s.lines().find(|l| l.starts_with("markers:")).unwrap();
+        assert_eq!(
+            line,
+            "markers: 8.00 drop | 8.00 drop | 9.00 mine | auto: 30 beat, 10 downbeat"
+        );
+    }
 }

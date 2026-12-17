@@ -11,7 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ai, animate, edit, html, media, meta, motion_blur, pro, ramp, setup, shape, sticker, vision,
+    ai, animate, edit, html, markers, media, meta, motion_blur, pro, ramp, setup, shape, sticker,
+    vision,
 };
 
 macro_rules! tools {
@@ -90,6 +91,7 @@ tools! {
     CutWords(ai::CutWordsArgs) => "cut-words", ai::cut_words;
     Captions(ai::CaptionsArgs) => "captions", ai::captions;
     Beats(ai::BeatsArgs) => "beats", ai::beats;
+    Markers(markers::MarkersArgs) => "markers", markers::markers;
     Beatcut(ai::BeatcutArgs) => "beatcut", ai::beatcut;
     Reframe(ai::ReframeArgs) => "reframe", ai::reframe;
     Face(vision::FaceArgs) => "face", vision::face;
@@ -135,7 +137,6 @@ pub const READ_ONLY: &[&str] = &[
     "frame",
     "sheet",
     "transcript",
-    "beats",
     "stickers",
     "face",
     "plugins",

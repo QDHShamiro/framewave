@@ -3,7 +3,6 @@
 //! energy edit).
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use anyhow::{Result, bail};
 use fw_core::{Anim, Clip, ClipKind, Ease, Key, Op, Project, TrackKind};
@@ -11,6 +10,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::Beats;
+
+mod beatcut;
+mod footage;
+
+pub use beatcut::{BeatCut, BeatCutOptions, beatcut_ops};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, Default)]
 #[serde(rename_all = "snake_case")]
@@ -102,103 +106,6 @@ pub fn punch_ops(p: &Project, times: &[f64], amount: f64) -> Vec<Op> {
         });
     }
     ops
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct BeatCutOptions {
-    /// Cut every n beats (1 = every beat, 2 = every other beat ...).
-    #[serde(default = "two")]
-    pub every: usize,
-    /// Timeline range to fill; `to` = end of the beats.
-    #[serde(default)]
-    pub from: f64,
-    #[serde(default)]
-    pub to: Option<f64>,
-    /// Skip this much at the start of each source (intros, slates).
-    #[serde(default)]
-    pub skip: f64,
-}
-
-fn two() -> usize {
-    2
-}
-
-impl Default for BeatCutOptions {
-    fn default() -> Self {
-        BeatCutOptions {
-            every: 2,
-            from: 0.0,
-            to: None,
-            skip: 0.0,
-        }
-    }
-}
-
-/// Lays `sources` on the first empty video track (or a new one), one shot per beat section, cycling
-/// through the sources and moving forward in each so no shot repeats.
-pub fn beatcut_ops(
-    p: &Project,
-    base: &Path,
-    sources: &[String],
-    beats: &Beats,
-    o: &BeatCutOptions,
-) -> Result<Vec<Op>> {
-    if sources.is_empty() {
-        bail!("give at least one video to cut");
-    }
-    let to =
-        o.to.unwrap_or_else(|| beats.beats.last().copied().unwrap_or(0.0));
-    let mut cuts = beats.pick(o.every, 0, o.from, to);
-    if cuts.first().is_none_or(|c| *c > o.from + 0.01) {
-        cuts.insert(0, o.from);
-    }
-    cuts.push(to);
-    cuts.dedup_by(|b, a| *b - *a < 0.05);
-    let mut lens = Vec::new();
-    for s in sources {
-        let info = fw_media::probe(&fw_media::resolve(base, s))?;
-        lens.push(if info.still {
-            f64::INFINITY
-        } else {
-            info.duration
-        });
-    }
-    let mut pos: Vec<f64> = vec![o.skip; sources.len()];
-    let (track, mut ops) = match p
-        .tracks
-        .iter()
-        .find(|t| t.kind == TrackKind::Video && t.clips.is_empty())
-    {
-        Some(t) => (t.id.clone(), Vec::new()),
-        None => {
-            let id = p.next_track_id(TrackKind::Video);
-            (
-                id.clone(),
-                vec![Op::AddTrack {
-                    kind: TrackKind::Video,
-                    id: Some(id),
-                    index: None,
-                }],
-            )
-        }
-    };
-    for (k, w) in cuts.windows(2).enumerate() {
-        let (a, b) = (w[0], w[1]);
-        let s = k % sources.len();
-        let len = b - a;
-        if pos[s] + len > lens[s] {
-            pos[s] = if lens[s] > len + o.skip { o.skip } else { 0.0 };
-        }
-        let mut clip = Clip::media(sources[s].clone(), crate::round(a), crate::round(len));
-        clip.in_point = crate::round(pos[s].min((lens[s] - len).max(0.0)));
-        clip.transform.fit = fw_core::Fit::Cover;
-        pos[s] += len;
-        ops.push(Op::AddClip {
-            track: track.clone(),
-            clip,
-        });
-    }
-    Ok(ops)
 }
 
 /// Ops for a look: punches, flash cuts, drop effects, grade.

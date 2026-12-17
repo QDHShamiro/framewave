@@ -606,6 +606,10 @@ pub struct Marker {
     pub t: f64,
     #[serde(default)]
     pub label: String,
+    /// Written by a tool (`beats --mark`), which replaces its own markers
+    /// when it runs again. Markers you add yourself never have it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto: bool,
 }
 
 impl Default for Project {
