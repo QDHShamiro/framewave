@@ -370,6 +370,12 @@ pub enum LookArg {
     Clean,
     /// Punch on every beat, flash cuts, shake and glitch on drops.
     Full,
+    /// Pieces of two beats, each one shoots in fast and lands on normal speed.
+    Velocity,
+    /// Punch on every beat, whip cuts, montage speed curves, shake on drops.
+    Montage,
+    /// Calm hard cuts, dark contrast grade, vignette and grain.
+    Cine,
 }
 
 impl From<LookArg> for Look {
@@ -377,6 +383,9 @@ impl From<LookArg> for Look {
         match l {
             LookArg::Clean => Look::Clean,
             LookArg::Full => Look::Full,
+            LookArg::Velocity => Look::Velocity,
+            LookArg::Montage => Look::Montage,
+            LookArg::Cine => Look::Cine,
         }
     }
 }
@@ -433,7 +442,7 @@ pub fn beatcut(a: BeatcutArgs) -> Result<Value> {
         ops.extend(audio_track_ops(ed.project(), clip));
         let mut applied = ed.edit(&ops)?;
         if let Some(l) = a.look {
-            let more = ed.edit(&fw_ai::social::look_ops(ed.project(), &b, l.into()))?;
+            let more = ed.edit(&fw_ai::social::look_ops(ed.project(), &b, l.into())?)?;
             applied.changed.extend(more.changed);
         }
         Ok(applied)
@@ -495,7 +504,7 @@ pub fn look(a: LookArgs) -> Result<Value> {
         Some(m) => file_beats(m)?,
         None => timeline_beats(&doc)?,
     };
-    let ops = fw_ai::social::look_ops(&doc.project, &b, a.style.into());
+    let ops = fw_ai::social::look_ops(&doc.project, &b, a.style.into())?;
     let applied = doc.edit(&ops, "look")?;
     let mut r = doc.report(&applied);
     r["bpm"] = json!(fw_ai::round(b.bpm));
@@ -602,7 +611,7 @@ pub fn social(a: SocialArgs) -> Result<Value> {
         if let Some(l) = a.look {
             let b = file_beats(m)?;
             doc.edit(
-                &fw_ai::social::look_ops(&doc.project, &b, l.into()),
+                &fw_ai::social::look_ops(&doc.project, &b, l.into())?,
                 "social: look",
             )?;
             steps.insert("look".into(), json!({ "bpm": fw_ai::round(b.bpm) }));

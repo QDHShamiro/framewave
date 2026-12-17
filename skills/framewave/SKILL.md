@@ -28,6 +28,11 @@ Framewave edits a video through a project file (`*.fw.json`). Every tool runs as
 | Captions | `transcribe`, then `captions` |
 | Vertical / square version | `reframe --width 1080 --height 1920` |
 | Montage cut to music | `beatcut edit.fw.json --music song.mp3 --sources a.mp4 b.mp4 [--look full]` |
+| Velocity / montage / cinematic edit | `look edit.fw.json --style velocity` (or `montage`, `cine`; needs music on the timeline) |
+| Speed ramp on one clip | `ramp edit.fw.json c3 bullet` (montage, hero, flash_in, jump_cut, ...; `none` resets) |
+| Fix a cut without moving others | `roll edit.fw.json c3 0.4` (cut later), `slip edit.fw.json c3 -1` (other footage) |
+| Same look on many clips | `style edit.fw.json c1 c2 c3 c4` |
+| J or L cut | `detach edit.fw.json c3`, then `trim` the new audio clip |
 | Title or hook text | `text edit.fw.json "Wait for it" --at 0 --duration 2 --pop` |
 | Effect / transition | `plugins` to list them, then `effect <clip> <plugin> --param k=v` / `transition <clip> whip` |
 | Many precise edits | `apply` with a JSON list of ops (`schema ops`) |

@@ -24,6 +24,9 @@
     { label: "Vertical 9:16", hint: "Reframes for TikTok, Shorts, Reels", go: () => run("reframe", {}, "Reframing…") },
     { label: "Social edit", hint: "Vertical + no pauses + captions + look", go: () => run("social", {}, "Making a social edit…") },
     { label: "Clean look", hint: "Beat cuts, zoom punches, soft grade", go: () => run("look", { style: "clean" }, "Styling…") },
+    { label: "Velocity edit", hint: "Cut every 2 beats, each piece shoots in fast", go: () => run("look", { style: "velocity" }, "Styling…") },
+    { label: "Montage look", hint: "Punch on every beat, whip cuts, speed curves", go: () => run("look", { style: "montage" }, "Styling…") },
+    { label: "Cinematic look", hint: "Hard cuts, dark contrast grade, grain", go: () => run("look", { style: "cine" }, "Styling…") },
   ];
 
   function typing(e: KeyboardEvent): boolean {

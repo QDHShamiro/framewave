@@ -20,6 +20,12 @@ pub enum Look {
     Clean,
     /// Punch on every beat, flash cuts, shake and glitch on drops.
     Full,
+    /// Pieces of two beats, each one shoots in fast and lands on normal speed.
+    Velocity,
+    /// Punch on every beat, whip cuts, montage speed curves, shake on drops.
+    Montage,
+    /// Calm hard cuts, dark contrast grade, vignette and grain.
+    Cine,
 }
 
 impl std::str::FromStr for Look {
@@ -28,7 +34,10 @@ impl std::str::FromStr for Look {
         match s {
             "clean" => Ok(Look::Clean),
             "full" | "full-power" | "full_power" => Ok(Look::Full),
-            _ => bail!("look must be 'clean' or 'full'"),
+            "velocity" => Ok(Look::Velocity),
+            "montage" => Ok(Look::Montage),
+            "cine" | "cinematic" => Ok(Look::Cine),
+            _ => bail!("look must be clean, full, velocity, montage or cine"),
         }
     }
 }
@@ -193,13 +202,16 @@ pub fn beatcut_ops(
 }
 
 /// Ops for a look: punches, flash cuts, drop effects, grade.
-pub fn look_ops(p: &Project, beats: &Beats, look: Look) -> Vec<Op> {
-    let end = p.duration();
-    let mut ops = Vec::new();
+pub fn look_ops(p: &Project, beats: &Beats, look: Look) -> Result<Vec<Op>> {
     let (every, amount) = match look {
         Look::Clean => (2, 0.04),
         Look::Full => (1, 0.09),
+        Look::Velocity => return crate::looks::velocity(p, beats),
+        Look::Montage => return crate::looks::montage(p, beats),
+        Look::Cine => return Ok(crate::looks::cine(p)),
     };
+    let end = p.duration();
+    let mut ops = Vec::new();
     ops.extend(punch_ops(p, &beats.pick(every, 0, 0.0, end), amount));
     let clips: Vec<&Clip> = p
         .tracks
@@ -211,7 +223,7 @@ pub fn look_ops(p: &Project, beats: &Beats, look: Look) -> Vec<Op> {
     for c in &clips {
         let grade = match look {
             Look::Clean => [("contrast", 1.06), ("saturation", 1.08)],
-            Look::Full => [("contrast", 1.15), ("saturation", 1.25)],
+            _ => [("contrast", 1.15), ("saturation", 1.25)],
         };
         let params = grade
             .iter()
@@ -278,7 +290,7 @@ pub fn look_ops(p: &Project, beats: &Beats, look: Look) -> Vec<Op> {
             });
         }
     }
-    ops
+    Ok(ops)
 }
 
 #[cfg(test)]
@@ -328,7 +340,7 @@ mod tests {
     #[test]
     fn full_look_applies_cleanly() {
         let p = project();
-        let ops = look_ops(&p, &beats(), Look::Full);
+        let ops = look_ops(&p, &beats(), Look::Full).unwrap();
         let mut ed = fw_core::Editor::new(p);
         ed.edit(&ops).unwrap();
         let pr = ed.project();

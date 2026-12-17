@@ -11,8 +11,10 @@
     "normal", "add", "screen", "multiply", "overlay", "soft_light", "hard_light",
     "darken", "lighten", "difference", "exclusion", "color_dodge", "color_burn",
   ];
-  const RAMPS = ["montage", "hero", "bullet", "flash_in", "flash_out", "speed_up", "slow_down"];
+  const RAMPS = ["montage", "hero", "bullet", "flash_in", "flash_out", "speed_up", "slow_down", "jump_cut"];
   let addFx = $state("");
+  /** Clip whose look "Paste style" copies (transform, effects, animation, blend, text style). */
+  let styleFrom = $state<string | null>(null);
   let addTr = $state("");
 
   /** One `set` edit: a single undo step, run when an input is committed. */
@@ -22,6 +24,9 @@
   /** Speed curve preset; keeps the same footage, so the length changes. */
   function ramp(preset: string) {
     if (sel && preset) void run("ramp", { clip: sel.clip.id, preset });
+  }
+  function pasteStyle() {
+    if (sel && styleFrom && styleFrom !== sel.clip.id) void run("style", { from: styleFrom, to: [sel.clip.id] });
   }
   function numIn(path: string) {
     return (e: Event) => {
@@ -78,6 +83,10 @@
         <label>Text <textarea rows="2" value={c.text.content} onchange={(e) => set("text.content", e.currentTarget.value)}></textarea></label>
       {/if}
       {#if c.src}<p class="src" title={c.src}>{c.src}</p>{/if}
+      <div class="row">
+        <button onclick={() => (styleFrom = c.id)} title="Remember the look of this clip">Copy style</button>
+        <button onclick={pasteStyle} disabled={!styleFrom || styleFrom === c.id} title="Transform, effects, animation, blend and text style">Paste style{styleFrom && styleFrom !== c.id ? ` from ${styleFrom}` : ""}</button>
+      </div>
     </div>
 
     <div class="group">
@@ -125,6 +134,9 @@
       <h3>Sound</h3>
       <AnimField clip={c} path="volume" label="Volume" min={0} max={2} fallback={1} show={(v) => `${Math.round(v * 100)}%`} />
       <label class="check"><input type="checkbox" checked={!!c.muted} onchange={(e) => set("muted", e.currentTarget.checked)} /> Muted</label>
+      {#if c.src && sel.track.kind === "video" && !c.muted}
+        <button onclick={() => run("detach", { clip: c.id })} title="Sound on its own audio track, for J and L cuts">Detach audio</button>
+      {/if}
     </div>
 
     <div class="group">
@@ -295,6 +307,17 @@
   }
   .add select {
     flex: 1;
+  }
+  .row {
+    display: flex;
+    gap: 6px;
+  }
+  .row button {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .short {
     width: 64px;

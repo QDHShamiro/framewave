@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, edit, media, meta, ramp};
+use crate::{ai, animate, edit, media, meta, pro, ramp};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -65,6 +65,10 @@ tools! {
     Keyframe(edit::KeyframeArgs) => "keyframe", edit::keyframe;
     Animate(animate::AnimateArgs) => "animate", animate::animate;
     Ramp(ramp::RampArgs) => "ramp", ramp::ramp;
+    Slip(pro::SlipArgs) => "slip", pro::slip;
+    Roll(pro::RollArgs) => "roll", pro::roll;
+    Style(pro::StyleArgs) => "style", pro::style;
+    Detach(pro::DetachArgs) => "detach", pro::detach;
     Effect(edit::EffectArgs) => "effect", edit::effect;
     Transition(edit::TransitionArgs) => "transition", edit::transition;
     Apply(edit::ApplyArgs) => "apply", edit::apply;

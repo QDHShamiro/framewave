@@ -17,7 +17,7 @@ use crate::store::Doc;
 
 /// Give a clip a speed ramp: montage (fast-slow-fast), hero (slow-mo in the
 /// middle), bullet (very slow middle), flash_in, flash_out, speed_up,
-/// slow_down; `none` sets speed back to 1. Keeps the same footage and
+/// slow_down, jump_cut; `none` sets speed back to 1. Keeps the same footage and
 /// changes the clip length, unless `keep_length` is set.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct RampArgs {

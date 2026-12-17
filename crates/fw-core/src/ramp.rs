@@ -22,10 +22,12 @@ pub enum Ramp {
     SpeedUp,
     /// Gets slower and slower.
     SlowDown,
+    /// Normal, a short fast burst in the middle, normal again.
+    JumpCut,
 }
 
 impl Ramp {
-    pub const ALL: [Ramp; 7] = [
+    pub const ALL: [Ramp; 8] = [
         Ramp::Montage,
         Ramp::Hero,
         Ramp::Bullet,
@@ -33,6 +35,7 @@ impl Ramp {
         Ramp::FlashOut,
         Ramp::SpeedUp,
         Ramp::SlowDown,
+        Ramp::JumpCut,
     ];
 
     /// Curve shape as (fraction of the clip, speed, ease to the next key).
@@ -69,6 +72,13 @@ impl Ramp {
             Ramp::FlashOut => vec![(0.0, 1.0, Linear), (0.7, 1.0, In), (1.0, fast, Linear)],
             Ramp::SpeedUp => vec![(0.0, 1.0, In), (1.0, fast, Linear)],
             Ramp::SlowDown => vec![(0.0, 1.0, Out), (1.0, slow, Linear)],
+            Ramp::JumpCut => vec![
+                (0.0, 1.0, Linear),
+                (0.4, 1.0, In),
+                (0.5, 1.0 + 4.0 * a, Out),
+                (0.6, 1.0, Linear),
+                (1.0, 1.0, Linear),
+            ],
         }
     }
 
@@ -151,5 +161,13 @@ mod tests {
         let (speed, len) = ramp_keep_source(&Anim::Const(2.0), 4.0, Ramp::Hero, 1.0);
         assert_eq!(speed.at(0.0), 2.0);
         assert!((speed.integral(len) - 8.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn jump_cut_bursts_in_the_middle() {
+        let a = Ramp::JumpCut.keys(2.0, 1.0, 1.0);
+        assert!((a.at(0.2) - 1.0).abs() < 1e-9);
+        assert!(a.at(1.0) > 4.0);
+        assert!((a.at(1.8) - 1.0).abs() < 1e-9);
     }
 }
