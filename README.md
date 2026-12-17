@@ -17,19 +17,22 @@ framewave render clip.fw.json -o clip.mp4
 
 - **Fast on big files.** The GPU compositor plus hardware decode exports 4K→1080p at about 2× realtime on a GTX 1060. 4K+ footage gets 540p proxies automatically for previews.
 - **Any size and direction.** Landscape, 9:16, 1:1, 4:5 and 4K presets, or any custom size. `reframe` turns a landscape video into a vertical one and follows the action.
-- **Made for AI agents.** 44 tools, each with a JSON schema. `info` prints the timeline as short text instead of big JSON. `frame` and `sheet` send images back so the agent can see its edit. Errors tell the agent what to do next. In our test, Claude Haiku edited a talking-head video to a finished vertical clip in 16 steps.
+- **Made for AI agents.** 46 tools, each with a JSON schema. `info` prints the timeline as short text instead of big JSON. `frame` and `sheet` send images back so the agent can see its edit. Errors tell the agent what to do next. In our test, Claude Haiku edited a talking-head video to a finished vertical clip in 16 steps.
 - **Smart edits that run offline:**
   - cut pauses (`silence`)
   - edit by text (`transcribe`, then `cut-words`, including filler words)
   - burn-in captions (`captions`), with karaoke words synced to the speech (`--words karaoke`)
-  - auto vertical (`reframe`)
+  - auto vertical (`reframe`) that keeps faces whole in the crop
+  - face tracking on your PC (`face`), no cloud and no Python
   - beat detection and cutting to music (`beats`, `beatcut`, `markers`). `beats` finds the tempo, beats, bar starts (`downbeats`), onsets, the drop (where the bass comes in, with `drop_db` and `drop_confident`) and the song's sections (`calm`, `build`, `drop`, `outro`). `--mark` writes them as timeline markers (`beat`, `downbeat`, `drop`, `section:<kind>`), into the source project or `--into PROJECT` for a music file, with `--offset S` when the music starts later. They carry `auto: true`, and running it again replaces only those; your own markers stay, also ones labelled `drop` or `beat`. `info` counts the beat grid instead of listing it. `markers` lists them as JSON and adds (`--add 12.5:chorus`), removes (`--remove 12.5`, nearest within a frame) or clears them (`--clear section:*`, `--clear all`)
   - `beatcut` cuts on whole frames and never after the beat (`--early N` cuts N frames sooner). Shot lengths come from `--every` (default 2 beats) or `--pattern 2,2,1,1`, starting `--offset N` beats in or on the first bar (`--downbeats`). With a clear drop it cuts twice as fast in builds and drops and puts a cut on every drop and section start (`--no-sections` keeps one speed). Each shot shows footage not shown before until all of it is used (`repeats` in the result counts the rest); a still is one shot's worth, and a file given twice counts once. The videos are muted unless `--keep-audio`
   - a social-media look synced to the beat (`look`): `clean`, `full`, `velocity` (pieces of two beats that shoot in fast and land on normal speed), `montage` (punch on every beat, whip cuts, speed curves, shake on drops) or `cine` (calm hard cuts, dark contrast grade, grain)
   - everything in one step (`social`)
-- **One-click animations like CapCut.** 18 in/out presets (pop, slide, whip, drop, bounce, wipe, blur...), 8 loops (pulse, float, wiggle, shake...) and 6 text animations (typewriter, word by word, pop, karaoke). `animate clip.fw.json c1 --in pop --loop pulse --text karaoke`. They stack on top of keyframes.
+- **One-click animations like CapCut.** 18 in/out presets (pop, slide, whip, drop, bounce, wipe, blur...), 8 loops (pulse, float, wiggle, shake...) and 11 text animations (typewriter, word by word, pop, karaoke, blur in, reveal, wave, glitch, bounce...). `animate clip.fw.json c1 --in pop --loop pulse --text karaoke`. They stack on top of keyframes.
+- **Clean, modern text.** Text can have a gradient fill, a soft drop shadow and a glow: `text clip.fw.json "BIG NEWS" --fill "linear(#ff5f6d,#ffc371)" --shadow --glow "#ffffff,24,2" --motion bounce`. `--shadow` and `--glow` alone give a good default look; `--shadow COLOR,X,Y,BLUR` and `--glow COLOR,RADIUS,STRENGTH` (strength up to 4 for neon) tune them.
 - **After Effects tools.** Masks (rectangle or ellipse, soft edge, round corners, invert), green screen keying with spill removal, luma key, and 13 blend modes (overlay, soft light, hard light, darken, lighten, difference, exclusion, color dodge, color burn, plus add, screen, multiply). Speed ramps like CapCut's curves: `ramp clip.fw.json c1 montage` (also hero, bullet, flash_in, flash_out, speed_up, slow_down, jump_cut) keeps the same footage, changes the clip length and moves later clips along.
 - **Pro edits.** `slip` shows other footage in the same spot, `roll` moves the cut between two clips, `style` copies the look of one clip to others (like paste attributes), and `detach` puts the sound of a video on its own track for J and L cuts.
+- **Vector shapes.** `shape clip.fw.json star --fill none --stroke "#ffcc00" --draw 1` adds a rectangle (round corners), ellipse, line, star, polygon or pie slice. The GPU draws it, so it stays sharp at any size. Fill and outline take a colour or a linear or radial gradient, outlines can be dashed, and trim paths like in After Effects draw the outline on (`--draw`, or keyframe `shape.trim_end`). Size, corner radius, outline width and the trims take keyframes; move, animate, blend and add effects to a shape like any clip.
 - **HTML/CSS layers.** `html --code '<div class="card">…</div>'` (or `--file page.html`) puts a web page on the timeline: titles, lower thirds, charts, cards. Edge or Chrome draws it headless on a transparent background at the canvas size, CSS animations play frame by frame on the timeline, and a page can define `window.fwSeek(t)` for its own JavaScript timeline. Frames are cached in `.framewave/html`, so the second render is quick. Animate, blend and style the layer like any clip.
 - **Plugins are one folder.** An effect or transition is a `plugin.toml` plus a WGSL shader. Drop the folder in and it works, with no rebuild. 18 are built in: blur, glow, grade, grain, glitch, shake, zoom, whip, wipe, flash, and more.
 
@@ -47,6 +50,15 @@ framewave doctor     # checks ffmpeg, encoders, GPU, whisper, plugins
 ```
 
 Captions and text-based editing also need a whisper command. That can be [openai-whisper](https://github.com/openai/whisper) (`pip install openai-whisper`, then `whisper` is on `PATH`), or any command with the same flags (`<media> --model <m> --word_timestamps True --output_format json --output_dir <dir>`), set through `FRAMEWAVE_WHISPER`, e.g. a whisper.cpp wrapper script.
+
+Face tracking needs the YuNet face model once:
+
+```sh
+framewave setup face     # downloads 230 KB (MIT) to ~/.framewave/models and checks its SHA-256
+framewave setup list     # shows what is installed
+```
+
+The model runs on the CPU inside Framewave (tract), with no Python and no cloud. `FRAMEWAVE_HOME` moves `~/.framewave`. Then `face clip.fw.json` lists the faces per clip (count, main face, share of samples with a face; cached in `.framewave/faces`), and `reframe` aims the crop at the main face, with headroom, wherever there is one. `reframe --faces on` fails without the model, `--faces off` only follows motion and detail, and the default `auto` uses faces when the model is installed.
 
 ## Speed
 
@@ -91,7 +103,7 @@ claude mcp add framewave -- framewave mcp          # Claude Code
 codex mcp add framewave -- framewave mcp           # Codex
 ```
 
-Every tool tells the client whether it only reads, and none of them go online. Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
+Every tool tells the client whether it only reads and whether it goes online (only `setup` and `sticker` do: `setup` downloads a checked model, `sticker` fetches emoji that are not built in). Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
 
 ```toml
 # ~/.codex/config.toml
@@ -114,12 +126,65 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Group | Commands |
 |---|---|
 | Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
-| Edit | `add`, `text`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
+| Edit | `add`, `text`, `shape`, `sticker`, `stickers` (names to pick from), `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
-| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `markers`, `beatcut`, `reframe`, `look`, `social` |
-| Plugins | `plugins`, `plugin-new`, `plugin-check`, `doctor` |
+| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `markers`, `beatcut`, `reframe`, `face`, `look`, `social` |
+| Plugins & setup | `plugins`, `plugin-new`, `plugin-check`, `doctor`, `setup` |
 
 `framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.
+
+## Enhance
+
+`enhance` makes footage look and sound cleaner without the over-processed look. It first measures each clip (noise, softness, exposure, colour cast, banding, camera shake, audio noise floor, loudness, mains hum) and then fixes only what stands out, gently. Every step is also a flag, so you can do exactly what you want instead.
+
+```sh
+framewave enhance my.fw.json --dry-run              # measure and plan, change nothing
+framewave enhance my.fw.json                        # auto, every video clip
+framewave enhance my.fw.json --clip c1 --stabilize --fps 60
+framewave enhance my.fw.json --sharpen 0.3          # change one step, keep the others
+framewave enhance my.fw.json --off                  # back to the original
+```
+
+| Flag | What it does |
+|---|---|
+| `--auto` | Measure and plan every step (the default without step flags); step flags then override the plan |
+| `--denoise off\|light\|medium\|strong` | Denoise (hqdn3d; nlmeans for strong) as strong as the noise measured at full size |
+| `--sharpen 0..1` | Natural sharpening (RCAS) that backs off on noise and limits halos |
+| `--deband` | Smooths 8-bit banding in skies and walls; hard edges stay |
+| `--color auto\|off` | White balance in linear light (at most ±10 %), black and white points, a little saturation when the picture is flat |
+| `--stabilize` | Two-pass vidstab with smoothing and a small zoom to hide the edges (deshake when vidstab is missing) |
+| `--fps 60` | New frames by motion interpolation; never automatic. Set the project to 60 fps to see them |
+| `--audio clean\|off` | 80 Hz high-pass for speech, notches for 50/60 Hz hum, noise reduction when the noise floor is high |
+| `--loudness -14` | Two-pass loudness normalisation to a LUFS target |
+| `--clip c1` / `--off` / `--dry-run` | One clip / restore the original / plan only |
+
+Sharpen, deband and colour become GPU effects on the clip (`sharpen`, `deband`, `levels`), so you can fine-tune them later. Denoise, stabilise, new frames and audio clean-up are baked once by FFmpeg into `.framewave/enhanced/<hash>.mkv` (H.264 CRF 14, FLAC audio), only for the part of the clip in use plus 1 s on each side. The clip keeps its original file in `enhance`: a new run starts from the source, the same settings reuse the baked file, and `--off` restores media, in point and effects exactly. Each run is one undo step, and `validate` warns when a trimmed clip leaves the baked part. The answer lists the measurements, every planned step with its reason, and how long baking took.
+
+The `sharpen` plugin is a port of RCAS from AMD FidelityFX Super Resolution 1, MIT licence, Copyright (c) 2021 Advanced Micro Devices, Inc. (see `plugins/sharpen/LICENSE`).
+
+## Stickers
+
+`sticker` puts icons and emoji on the timeline and lets them pop in; `stickers` finds their names. Every [Lucide](https://lucide.dev) icon (2,199 in v1.94.0) and 381 popular [Noto Emoji](https://github.com/googlefonts/noto-emoji) are built in. Any other emoji is downloaded once, from the same pinned Noto commit, into `~/.framewave/stickers/noto/` (`stickers` marks these `built_in: false`; flags are not available). SVG files work as stickers and with `add`. They are drawn at the size they show on screen, so they stay sharp when they are small and when they grow.
+
+```sh
+framewave stickers --search heart                        # icons and emoji with "heart" in the name
+framewave sticker clip.fw.json heart,flame,star --at 2   # a row of white icons, 0.1 s apart
+framewave sticker clip.fw.json 🔥 --at 4 --pop loud --size 0.25 --exit shrink
+framewave sticker clip.fw.json "red heart,emoji:rocket" --x 300 --y -200
+framewave sticker clip.fw.json bell --color "#ffd400" --stroke 3
+```
+
+Name a sticker by Lucide name (`heart`), emoji (`🔥`), emoji name (`fire`, `red heart`) or `.svg` file. When a name is both an icon and an emoji, the icon wins; `icon:` or `emoji:` in front decides (`emoji:rocket`). `--size` is a share of the canvas's shorter side (default 0.15), `--x`/`--y` are pixels from the centre, and a row of stickers is centred there, 1.25 sizes apart, each one `--stagger` seconds (0.1) after the one before. Icons are white unless `--color #RRGGBB` is given and take `--stroke` (0.25 to 8; Lucide draws with 2). Emoji keep their colours. Every key lands on a frame:
+
+| `--pop` | What it does |
+|---|---|
+| `clean` (default) | grows to 108 % in 4 frames, settles over 5 more, fades in over 2 |
+| `loud` | grows to 118 % in 4 frames and settles over 6, turns in from -12° and rises 30 px (at 1080p) |
+| `none` | just appears |
+
+`--exit shrink` swells a little, then shrinks away over 5 frames and is gone on the sticker's last frame; `cut` (default) just ends. The SVG is saved in `stickers/` next to the project. Stickers that would overlap in time go on their own tracks (`Stickers`, `Stickers 2`, ...), made on top of the others. To place any picture by hand, `add` takes `--x`, `--y` and `--scale`.
+
+Licences: Lucide is ISC (with the MIT notice of Feather, where it started), Noto Emoji is Apache-2.0, and the emoji names come from the Unicode emoji list (Unicode License v3). The licence texts and the exact sources are in [crates/fw-media/assets/stickers](crates/fw-media/assets/stickers/SOURCES.md).
 
 ## The project file
 
@@ -130,12 +195,18 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
     { "id": "v1", "kind": "video", "clips": [
       { "id": "c1", "src": "talk.mp4", "start": 0, "duration": 4.2, "in": 1.5,
         "effects": [{ "plugin": "grade", "params": { "contrast": 1.1 } }] }
+    ] },
+    { "id": "v2", "kind": "video", "clips": [
+      { "id": "c2", "start": 0.5, "duration": 3, "transform": { "y": -600 },
+        "shape": { "kind": "ellipse", "width": 300, "height": 300, "fill": "none",
+                   "stroke": "linear(#ff4d6d,#ffc762,0)", "stroke_width": 12,
+                   "trim_end": [{ "t": 0, "v": 0, "ease": "easy_ease" }, { "t": 1, "v": 1 }] } }
     ] }
   ]
 }
 ```
 
-Times are in seconds. Media paths are relative to the project folder. Any field can be animated with keyframes. `framewave schema project` prints the full JSON Schema.
+Times are in seconds. Media paths are relative to the project folder. Any field can be animated with keyframes. Later tracks are drawn on top. A `shape` clip is a vector shape: `kind` is `rect`, `ellipse`, `line`, `star`, `polygon` or `pie`, sizes are pixels before `transform.scale`, and its centre sits at `transform.x`/`y` (offsets from the middle of the canvas). `trim_start`, `trim_end` and `trim_offset` cut the outline like Trim Paths in After Effects: 0..1 along the path, starting at the top and going clockwise. Here the ring draws itself on in its first second. `framewave schema project` prints the full JSON Schema.
 
 ## Write a plugin
 
@@ -155,7 +226,8 @@ See [docs/plugins.md](docs/plugins.md).
 | `fw-media` | FFmpeg decode/encode/probe, audio, proxies |
 | `fw-plugins` | Plugin loading and shader checks (naga) |
 | `fw-render` | GPU compositor, text, export |
-| `fw-ai` | Silence, beats, transcript, captions, reframe, looks |
+| `fw-ai` | Silence, beats, transcript, captions, reframe, face tracks, looks |
+| `fw-vision` | Face detection on the CPU (YuNet through tract), model download and checks |
 | `framewave` | CLI and MCP server (also a library: the tool table) |
 | `framewave-app` | Desktop app (Tauri 2): preview frame server, audio clock, file watcher |
 | `app/` | Desktop app UI (Svelte 5 + Vite) |
@@ -163,3 +235,5 @@ See [docs/plugins.md](docs/plugins.md).
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice. Bundled fonts are under the SIL Open Font License (see `assets/fonts`).
+
+The face model is not bundled: `framewave setup face` downloads it on request and saves its licence next to it. It is YuNet from the OpenCV Zoo, (c) 2020 Shiqi Yu, under MIT. It was trained on WIDER FACE (dataset licence CC BY-NC-ND 4.0); the weights are published under MIT. Details and checksum: [licences/yunet.md](licences/yunet.md).

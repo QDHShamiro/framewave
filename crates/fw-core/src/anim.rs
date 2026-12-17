@@ -180,6 +180,14 @@ impl Anim {
             Anim::Keys(keys) => keys.iter().map(|k| k.v).fold(f64::MIN, f64::max),
         }
     }
+
+    /// Smallest value the animation reaches.
+    pub fn min_value(&self) -> f64 {
+        match self {
+            Anim::Const(v) => *v,
+            Anim::Keys(keys) => keys.iter().map(|k| k.v).fold(f64::MAX, f64::min),
+        }
+    }
 }
 
 #[cfg(test)]

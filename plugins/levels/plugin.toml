@@ -1,0 +1,47 @@
+id = "levels"
+name = "Levels"
+kind = "effect"
+description = "Black and white point, gamma, white balance (red, green and blue gain in linear light) and saturation. enhance --color auto fills it in."
+tags = ["color", "colour", "white balance", "exposure", "correct", "enhance"]
+[[param]]
+id = "black"
+label = "Black point"
+default = 0.0
+min = 0.0
+max = 0.5
+[[param]]
+id = "white"
+label = "White point"
+default = 1.0
+min = 0.5
+max = 1.0
+[[param]]
+id = "gamma"
+label = "Gamma (above 1 = brighter mid-tones)"
+default = 1.0
+min = 0.2
+max = 5.0
+[[param]]
+id = "red"
+label = "Red gain"
+default = 1.0
+min = 0.5
+max = 2.0
+[[param]]
+id = "green"
+label = "Green gain"
+default = 1.0
+min = 0.5
+max = 2.0
+[[param]]
+id = "blue"
+label = "Blue gain"
+default = 1.0
+min = 0.5
+max = 2.0
+[[param]]
+id = "saturation"
+label = "Saturation"
+default = 1.0
+min = 0.0
+max = 2.0

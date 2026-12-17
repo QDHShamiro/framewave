@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::anim::{Anim, Ease};
 use crate::model::{Clip, EffectRef, Marker, Project, Track, TrackKind, TransitionRef};
+use crate::shape::ShapeStyle;
 
 /// One edit. The same list of ops is used by the CLI (`framewave edit`),
 /// the MCP server and the app, so people and AI agents edit the same way.
@@ -70,15 +71,16 @@ pub enum Op {
         ripple: bool,
     },
     /// Set any clip field by dotted path, e.g. `transform.scale`, `speed`,
-    /// `volume`, `text.content`, `muted`. The value is plain JSON.
+    /// `volume`, `text.content`, `shape.width`, `muted`. The value is plain
+    /// JSON.
     Set {
         clip: String,
         path: String,
         value: serde_json::Value,
     },
     /// Add or replace one keyframe on an animatable field (`transform.x`,
-    /// `transform.scale`, `speed`, `volume`, `effects.0.amount`, ...).
-    /// `t` is seconds from the clip start.
+    /// `transform.scale`, `speed`, `volume`, `effects.0.amount`,
+    /// `shape.trim_end`, ...). `t` is seconds from the clip start.
     Keyframe {
         clip: String,
         path: String,
@@ -350,6 +352,9 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
         }
         Op::Set { clip, path, value } => {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
+            if path.starts_with("shape.") && c.shape.is_none() {
+                bail!("{path}: {}", not_shape(&c.id));
+            }
             let mut v = serde_json::to_value(&*c)?;
             set_path(&mut v, path, value.clone())?;
             let mut new: Clip = serde_json::from_value(v)
@@ -574,6 +579,9 @@ fn shift_keys(c: &mut Clip, dt: f64) {
             shift(v);
         }
     }
+    if let Some(s) = &mut c.shape {
+        s.anims_mut().into_iter().for_each(shift);
+    }
 }
 
 /// Splits clip `id` at timeline time `at`. Returns the id of the right half.
@@ -751,10 +759,27 @@ fn anim_at_path<'a>(c: &'a mut Clip, path: &str) -> Result<&'a mut Anim> {
                 .entry(param.to_string())
                 .or_insert(Anim::Const(0.0))
         }
+        ["shape", field] => {
+            let Some(s) = c.shape.as_mut() else {
+                bail!("{path}: {}", not_shape(&c.id));
+            };
+            s.anim_mut(field).ok_or_else(|| {
+                anyhow!(
+                    "{path} cannot be animated (shapes animate {})",
+                    ShapeStyle::ANIMATED
+                        .map(|f| format!("shape.{f}"))
+                        .join(", ")
+                )
+            })?
+        }
         _ => bail!(
-            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity or effects.N.param)"
+            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity, effects.N.param or shape.width/height/radius/stroke_width/trim_start/trim_end/trim_offset)"
         ),
     })
+}
+
+fn not_shape(id: &str) -> String {
+    format!("clip {id} is not a shape clip (add one with the shape tool)")
 }
 
 #[cfg(test)]
@@ -1056,5 +1081,67 @@ mod tests {
         };
         let e = apply(&mut p, &bad).unwrap_err();
         assert!(e.to_string().contains("got NaN for 'beat'"), "{e}");
+    }
+
+    /// proj() plus a shape clip `c3` from 6 to 10 s.
+    fn with_shape() -> Project {
+        let mut p = proj();
+        let mut c = Clip::new(6.0, 4.0);
+        c.shape = Some(ShapeStyle::default());
+        apply(
+            &mut p,
+            &Op::AddClip {
+                track: "v1".into(),
+                clip: c,
+            },
+        )
+        .unwrap();
+        p
+    }
+
+    #[test]
+    fn shape_fields_take_keys_and_values() {
+        let mut p = with_shape();
+        let ops: Vec<Op> = serde_json::from_str(
+            r#"[{"op":"keyframe","clip":"c3","path":"shape.trim_end","t":0,"v":0},
+                {"op":"keyframe","clip":"c3","path":"shape.trim_end","t":2,"v":1,"ease":"easy_ease"},
+                {"op":"keyframe","clip":"c3","path":"shape.radius","t":1,"v":20},
+                {"op":"set","clip":"c3","path":"shape.width","value":300},
+                {"op":"set","clip":"c3","path":"shape.stroke_width","value":[{"t":0,"v":2},{"t":4,"v":10}]}]"#,
+        )
+        .unwrap();
+        apply_all(&mut p, &ops).unwrap();
+        let s = p.clip("c3").unwrap().shape.as_ref().unwrap();
+        assert!((s.trim_end.at(1.0) - 0.5).abs() < 1e-9);
+        assert!(s.width.is_const(300.0));
+        assert!((s.stroke_width.at(2.0) - 6.0).abs() < 1e-9);
+        // Splitting moves the right half's keys with it.
+        let right = split(&mut p, "c3", 7.0).unwrap().unwrap();
+        let r = p.clip(&right).unwrap().shape.as_ref().unwrap();
+        assert!((r.trim_end.at(0.0) - 0.5).abs() < 1e-9);
+        assert!((r.trim_end.at(1.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shape_paths_explain_mistakes() {
+        let mut p = with_shape();
+        let key = |clip: &str, path: &str| Op::Keyframe {
+            clip: clip.into(),
+            path: path.into(),
+            t: 0.0,
+            v: 1.0,
+            ease: Ease::Linear,
+        };
+        let e = apply(&mut p, &key("c1", "shape.width")).unwrap_err();
+        assert!(e.to_string().contains("not a shape clip"), "{e}");
+        let e = apply(&mut p, &key("c3", "shape.points")).unwrap_err();
+        assert!(e.to_string().contains("shape.trim_offset"), "{e}");
+        let set = Op::Set {
+            clip: "c1".into(),
+            path: "shape.width".into(),
+            value: serde_json::json!(10),
+        };
+        assert!(apply(&mut p, &set).is_err());
+        assert!(p.clip("c1").unwrap().shape.is_none());
     }
 }
