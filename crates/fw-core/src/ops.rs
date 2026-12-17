@@ -87,6 +87,13 @@ pub enum Op {
         #[serde(default)]
         ease: Ease,
     },
+    /// Remove the keyframe at `t` (seconds from the clip start, within half a
+    /// frame). The last key turns the field back into a plain value.
+    RemoveKeyframe {
+        clip: String,
+        path: String,
+        t: f64,
+    },
     AddEffect {
         clip: String,
         plugin: String,
@@ -174,6 +181,7 @@ pub fn op_name(op: &Op) -> &'static str {
         Op::Set { .. } => "set",
         Op::Keyframe { .. } => "keyframe",
         Op::AddEffect { .. } => "add_effect",
+        Op::RemoveKeyframe { .. } => "remove_keyframe",
         Op::RemoveEffect { .. } => "remove_effect",
         Op::SetTransition { .. } => "set_transition",
         Op::RemoveTransition { .. } => "remove_transition",
@@ -320,6 +328,15 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
             let anim = anim_at_path(c, path)?;
             anim.set_key(*t, *v, *ease);
+            a.changed.push(clip.clone());
+        }
+        Op::RemoveKeyframe { clip, path, t } => {
+            let tol = 0.5 / p.settings.fps.max(1.0);
+            let c = p.clip_mut(clip).ok_or_else(|| no_clip(clip))?;
+            let anim = anim_at_path(c, path)?;
+            if !anim.remove_key(*t, tol) {
+                bail!("{clip}: no keyframe on {path} at {t:.3}s");
+            }
             a.changed.push(clip.clone());
         }
         Op::AddEffect {
@@ -771,5 +788,24 @@ mod tests {
         )
         .unwrap_err();
         assert!(format!("{e:#}").contains("no clip zz"));
+    }
+
+    #[test]
+    fn remove_keyframe_within_half_a_frame() {
+        let mut p = proj();
+        let ops: Vec<Op> = serde_json::from_str(
+            r#"[{"op":"keyframe","clip":"c1","path":"transform.scale","t":0,"v":1},
+                {"op":"keyframe","clip":"c1","path":"transform.scale","t":1,"v":2,"ease":"bounce"}]"#,
+        )
+        .unwrap();
+        apply_all(&mut p, &ops).unwrap();
+        let rm = |t| Op::RemoveKeyframe {
+            clip: "c1".into(),
+            path: "transform.scale".into(),
+            t,
+        };
+        assert!(apply(&mut p, &rm(1.5)).is_err());
+        apply(&mut p, &rm(1.01)).unwrap();
+        assert!(!p.clip("c1").unwrap().transform.scale.is_animated());
     }
 }

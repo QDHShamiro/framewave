@@ -21,6 +21,7 @@ export interface Clip {
   effects?: EffectRef[];
   transition?: { plugin: string; duration: number };
   muted?: boolean;
+  blend?: string;
   name?: string;
 }
 

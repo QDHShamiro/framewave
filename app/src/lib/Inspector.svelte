@@ -1,10 +1,12 @@
 <script lang="ts">
   import { app, run, selectedClip } from "./state.svelte";
   import { clipKind, clipLabel, num } from "./types";
+  import AnimField from "./AnimField.svelte";
 
   const sel = $derived(selectedClip());
   const effects = $derived(app.plugins.filter((p) => p.kind === "effect"));
   const transitions = $derived(app.plugins.filter((p) => p.kind === "transition"));
+  const BLENDS = ["normal", "add", "screen", "multiply"];
   let addFx = $state("");
   let addTr = $state("");
 
@@ -71,9 +73,21 @@
 
     <div class="group">
       <h3>Picture</h3>
-      <label class="slider">Opacity <input type="range" min="0" max="1" step="0.01" value={num(c.transform?.opacity, 1)} onchange={numIn("transform.opacity")} /><span>{Math.round(num(c.transform?.opacity, 1) * 100)}%</span></label>
-      <label class="slider">Scale <input type="range" min="0.1" max="3" step="0.01" value={num(c.transform?.scale, 1)} onchange={numIn("transform.scale")} /><span>{num(c.transform?.scale, 1).toFixed(2)}</span></label>
-      <label class="slider">Speed <input type="range" min="0.1" max="4" step="0.05" value={num(c.speed, 1)} onchange={numIn("speed")} /><span>{num(c.speed, 1).toFixed(2)}×</span></label>
+      {#if clipKind(c) !== "adjust"}
+        <AnimField clip={c} path="transform.x" label="X" min={-app.view!.project.settings.width} max={app.view!.project.settings.width} step={1} show={(v) => v.toFixed(0)} />
+        <AnimField clip={c} path="transform.y" label="Y" min={-app.view!.project.settings.height} max={app.view!.project.settings.height} step={1} show={(v) => v.toFixed(0)} />
+        <AnimField clip={c} path="transform.scale" label="Scale" min={0.05} max={4} fallback={1} />
+        <AnimField clip={c} path="transform.rotation" label="Rotation" min={-360} max={360} step={1} show={(v) => `${v.toFixed(0)}°`} />
+      {/if}
+      <AnimField clip={c} path="transform.opacity" label="Opacity" min={0} max={1} fallback={1} show={(v) => `${Math.round(v * 100)}%`} />
+      {#if c.src}
+        <AnimField clip={c} path="speed" label="Speed" min={0.1} max={4} step={0.05} fallback={1} show={(v) => `${v.toFixed(2)}×`} />
+      {/if}
+      <label>Blend
+        <select value={c.blend ?? "normal"} onchange={(e) => set("blend", e.currentTarget.value)}>
+          {#each BLENDS as b (b)}<option value={b}>{b.replace("_", " ")}</option>{/each}
+        </select>
+      </label>
       <label>Fit
         <select value={c.transform?.fit ?? "contain"} onchange={(e) => set("transform.fit", e.currentTarget.value)}>
           <option value="contain">Contain</option>
@@ -86,7 +100,7 @@
 
     <div class="group">
       <h3>Sound</h3>
-      <label class="slider">Volume <input type="range" min="0" max="2" step="0.01" value={num(c.volume, 1)} onchange={numIn("volume")} /><span>{Math.round(num(c.volume, 1) * 100)}%</span></label>
+      <AnimField clip={c} path="volume" label="Volume" min={0} max={2} fallback={1} show={(v) => `${Math.round(v * 100)}%`} />
       <label class="check"><input type="checkbox" checked={!!c.muted} onchange={(e) => set("muted", e.currentTarget.checked)} /> Muted</label>
     </div>
 
@@ -102,10 +116,7 @@
           {#each paramIds(fx.plugin, fx.params) as id (id)}
             {@const spec = paramSpec(fx.plugin, id)}
             {@const v = num(fx.params?.[id], spec?.default ?? 0)}
-            <label class="slider">{spec?.label || id}
-              <input type="range" min={spec?.min ?? 0} max={spec?.max ?? Math.max(1, v * 2)} step="0.01" value={v} onchange={numIn(`effects.${i}.params.${id}`)} />
-              <span>{v.toFixed(2)}</span>
-            </label>
+            <AnimField clip={c} path={`effects.${i}.params.${id}`} label={spec?.label || id} min={spec?.min ?? 0} max={spec?.max ?? Math.max(1, v * 2)} fallback={spec?.default ?? 0} />
           {/each}
         </div>
       {/each}
@@ -233,15 +244,6 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 6px;
-  }
-  .slider {
-    grid-template-columns: 70px 1fr 44px;
-    align-items: center;
-  }
-  .slider span {
-    font: 11px var(--mono);
-    text-align: right;
-    color: var(--text);
   }
   .check {
     display: flex;
