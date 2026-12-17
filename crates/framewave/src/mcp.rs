@@ -153,13 +153,12 @@ mod tests {
         assert!(!hint("add", "readOnlyHint"));
         assert!(!hint("delete", "destructiveHint"), "edits can be undone");
         assert!(hint("render", "destructiveHint"));
-        assert!(hint("setup", "openWorldHint"), "setup downloads a model");
-        assert!(
-            tools
-                .iter()
-                .filter(|t| t["name"] != "setup")
-                .all(|t| t["annotations"]["openWorldHint"] == false)
-        );
+        // Only `setup` (checked model downloads) and `sticker` (emoji that
+        // are not built in) go online.
+        for t in &tools {
+            let online = t["name"] == "setup" || t["name"] == "sticker";
+            assert_eq!(t["annotations"]["openWorldHint"], online, "{}", t["name"]);
+        }
     }
 
     #[test]

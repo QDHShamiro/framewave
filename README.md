@@ -102,7 +102,7 @@ claude mcp add framewave -- framewave mcp          # Claude Code
 codex mcp add framewave -- framewave mcp           # Codex
 ```
 
-Every tool tells the client whether it only reads, and only `setup` goes online (it downloads a checked model). Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
+Every tool tells the client whether it only reads and whether it goes online (only `setup` and `sticker` do: `setup` downloads a checked model, `sticker` fetches emoji that are not built in). Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
 
 ```toml
 # ~/.codex/config.toml
@@ -125,12 +125,36 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Group | Commands |
 |---|---|
 | Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
-| Edit | `add`, `text`, `shape`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
+| Edit | `add`, `text`, `shape`, `sticker`, `stickers` (names to pick from), `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
 | Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `beatcut`, `reframe`, `face`, `look`, `social` |
 | Plugins & setup | `plugins`, `plugin-new`, `plugin-check`, `doctor`, `setup` |
 
 `framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.
+
+## Stickers
+
+`sticker` puts icons and emoji on the timeline and lets them pop in; `stickers` finds their names. Every [Lucide](https://lucide.dev) icon (2,199 in v1.94.0) and 381 popular [Noto Emoji](https://github.com/googlefonts/noto-emoji) are built in. Any other emoji is downloaded once, from the same pinned Noto commit, into `~/.framewave/stickers/noto/` (`stickers` marks these `built_in: false`; flags are not available). SVG files work as stickers and with `add`. They are drawn at the size they show on screen, so they stay sharp when they are small and when they grow.
+
+```sh
+framewave stickers --search heart                        # icons and emoji with "heart" in the name
+framewave sticker clip.fw.json heart,flame,star --at 2   # a row of white icons, 0.1 s apart
+framewave sticker clip.fw.json 🔥 --at 4 --pop loud --size 0.25 --exit shrink
+framewave sticker clip.fw.json "red heart,emoji:rocket" --x 300 --y -200
+framewave sticker clip.fw.json bell --color "#ffd400" --stroke 3
+```
+
+Name a sticker by Lucide name (`heart`), emoji (`🔥`), emoji name (`fire`, `red heart`) or `.svg` file. When a name is both an icon and an emoji, the icon wins; `icon:` or `emoji:` in front decides (`emoji:rocket`). `--size` is a share of the canvas's shorter side (default 0.15), `--x`/`--y` are pixels from the centre, and a row of stickers is centred there, 1.25 sizes apart, each one `--stagger` seconds (0.1) after the one before. Icons are white unless `--color #RRGGBB` is given and take `--stroke` (0.25 to 8; Lucide draws with 2). Emoji keep their colours. Every key lands on a frame:
+
+| `--pop` | What it does |
+|---|---|
+| `clean` (default) | grows to 108 % in 4 frames, settles over 5 more, fades in over 2 |
+| `loud` | grows to 118 % in 4 frames and settles over 6, turns in from -12° and rises 30 px (at 1080p) |
+| `none` | just appears |
+
+`--exit shrink` swells a little, then shrinks away over 5 frames and is gone on the sticker's last frame; `cut` (default) just ends. The SVG is saved in `stickers/` next to the project. Stickers that would overlap in time go on their own tracks (`Stickers`, `Stickers 2`, ...), made on top of the others. To place any picture by hand, `add` takes `--x`, `--y` and `--scale`.
+
+Licences: Lucide is ISC (with the MIT notice of Feather, where it started), Noto Emoji is Apache-2.0, and the emoji names come from the Unicode emoji list (Unicode License v3). The licence texts and the exact sources are in [crates/fw-media/assets/stickers](crates/fw-media/assets/stickers/SOURCES.md).
 
 ## The project file
 

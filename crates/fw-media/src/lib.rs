@@ -10,6 +10,8 @@ pub mod html;
 pub mod probe;
 pub mod proc;
 pub mod proxy;
+pub mod sticker;
+pub mod svg;
 
 pub use audio::{Mixer, decode_mono, resolve};
 pub use decode::{Frame, PixelFormat, VideoReader, decode_image, frame_len};

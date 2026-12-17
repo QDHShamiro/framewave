@@ -13,6 +13,7 @@ pub mod pro;
 pub mod ramp;
 pub mod setup;
 pub mod shape;
+pub mod sticker;
 pub mod store;
 pub mod text_look;
 pub mod tools;
