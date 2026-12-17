@@ -11,6 +11,7 @@ pub mod meta;
 pub mod motion_blur;
 pub mod pro;
 pub mod ramp;
+pub mod shape;
 pub mod store;
 pub mod text_look;
 pub mod tools;

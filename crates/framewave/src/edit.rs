@@ -666,7 +666,10 @@ pub fn set(a: SetArgs) -> Result<Value> {
 
 /// Add or replace a keyframe on an animatable field (`transform.x`,
 /// `transform.y`, `transform.scale`, `transform.rotation`,
-/// `transform.opacity`, `speed`, `volume`, `effects.0.<param>`).
+/// `transform.opacity`, `speed`, `volume`, `effects.0.<param>`, and on
+/// shape clips `shape.width`, `shape.height`, `shape.radius`,
+/// `shape.stroke_width`, `shape.trim_start`, `shape.trim_end`,
+/// `shape.trim_offset`).
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct KeyframeArgs {
     /// Project file (`*.fw.json`).

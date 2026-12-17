@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use fw_core::Project;
 use fw_media::{EncodeOptions, proc};
+use fw_render::gpu::{Gpu, IDLE_FRAMES, RGBA, TexPool};
 use fw_render::{ExportOptions, RenderOptions, Renderer, export};
 
 /// One GPU test at a time: software Vulkan (lavapipe in CI) can crash when
@@ -411,6 +412,333 @@ fn motion_blur_smears_fast_moves_only() {
     );
     assert_eq!(probe(&mut r, &still), (255, 0), "still clips stay sharp");
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const BLACK: [u8; 4] = [0, 0, 0, 255];
+
+/// Draws one shape clip on a black 200 x 200 canvas (shape centre at
+/// 100,100 unless `clip` moves it); None without a GPU.
+fn draw_shape(shape: &str, clip: &str) -> Option<Vec<u8>> {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let mut r = renderer(dir.path())?;
+    let p = project(&format!(
+        r#"{{"settings":{{"width":200,"height":200,"fps":30}},"tracks":[
+          {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":2,"shape":{shape}{clip}}}]}}]}}"#
+    ));
+    let (w, h, data) = r.frame_rgba(&p, 0.5).unwrap();
+    assert_eq!((w, h), (200, 200));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    Some(data)
+}
+
+/// Checks canvas pixels `(x, y, colour)`.
+fn expect(data: &[u8], spots: &[(u32, u32, [u8; 4])]) {
+    for &(x, y, want) in spots {
+        let got = px(data, 200, x, y);
+        assert!(
+            near(got, want, 8),
+            "pixel ({x},{y}) is {got:?}, expected {want:?}"
+        );
+    }
+}
+
+#[test]
+fn shape_rounded_rect_cuts_its_corners() {
+    let Some(data) = draw_shape(
+        r##"{"kind":"rect","width":120,"height":80,"radius":30,"fill":"#ff0000"}"##,
+        "",
+    ) else {
+        return;
+    };
+    // Box 40..160 x 60..140; the round corner leaves its exact corner empty.
+    expect(
+        &data,
+        &[
+            (100, 100, RED),
+            (100, 62, RED),
+            (42, 100, RED),
+            (50, 70, RED),
+            (40, 60, BLACK),
+            (43, 63, BLACK),
+            (100, 57, BLACK),
+            (163, 100, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_ellipse_fills_its_box() {
+    let Some(data) = draw_shape(r#"{"kind":"ellipse","width":160,"height":80}"#, "") else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (100, 100, WHITE),
+            (175, 100, WHITE),
+            (170, 105, WHITE),
+            (100, 65, WHITE),
+            (100, 55, BLACK),
+            (160, 130, BLACK),
+            (25, 140, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_trim_end_draws_half_the_outline() {
+    // Path starts at 12 o'clock and runs clockwise: the right half shows.
+    let Some(data) = draw_shape(
+        r##"{"kind":"ellipse","width":120,"height":120,"fill":"none","stroke":"#ffffff",
+            "stroke_width":10,"trim_end":0.5}"##,
+        "",
+    ) else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (160, 100, WHITE),
+            (142, 58, WHITE),
+            (142, 141, WHITE),
+            (40, 100, BLACK),
+            (58, 142, BLACK),
+            (58, 58, BLACK),
+            (100, 100, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_dashes_alternate_along_the_outline() {
+    // Top edge at y = 50; dashes of 20 px start at the top centre (x = 100)
+    // and run right, so x 100..120 is on, 120..140 off, 140..160 on.
+    let Some(data) = draw_shape(
+        r##"{"kind":"rect","width":160,"height":100,"fill":"none","stroke":"#ffffff",
+            "stroke_width":6,"dash":[20,20]}"##,
+        "",
+    ) else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (110, 50, WHITE),
+            (130, 50, BLACK),
+            (150, 50, WHITE),
+            (90, 50, BLACK),
+            (70, 50, WHITE),
+            (100, 100, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_linear_gradient_runs_left_to_right() {
+    let Some(data) = draw_shape(
+        r##"{"kind":"rect","width":160,"height":100,"fill":"linear(#ff0000,#0000ff)"}"##,
+        "",
+    ) else {
+        return;
+    };
+    let (left, right) = (px(&data, 200, 30, 100), px(&data, 200, 170, 100));
+    assert!(left[0] > 220 && left[2] < 35, "left {left:?}");
+    assert!(right[2] > 220 && right[0] < 35, "right {right:?}");
+    let mid = px(&data, 200, 100, 100);
+    assert!(near(mid, [128, 0, 128, 255], 6), "middle {mid:?}");
+}
+
+#[test]
+fn shape_pie_fills_only_its_slice() {
+    // trim_end 0.25: from 12 o'clock to 3 o'clock.
+    let Some(data) = draw_shape(
+        r#"{"kind":"pie","width":120,"height":120,"trim_end":0.25}"#,
+        "",
+    ) else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (130, 70, WHITE),
+            (102, 60, WHITE),
+            (140, 98, WHITE),
+            (97, 60, BLACK),
+            (140, 103, BLACK),
+            (70, 70, BLACK),
+            (70, 130, BLACK),
+            (130, 130, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_star_leaves_gaps_between_tips() {
+    let Some(data) = draw_shape(
+        r#"{"kind":"star","width":160,"height":160,"points":5,"inner":0.45}"#,
+        "",
+    ) else {
+        return;
+    };
+    // Tips every 72 degrees from 12 o'clock; inner corners at 36 degrees.
+    expect(
+        &data,
+        &[
+            (100, 100, WHITE),
+            (100, 40, WHITE),
+            (100, 30, WHITE),
+            (135, 51, BLACK),
+            (65, 51, BLACK),
+            (100, 150, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_line_crosses_its_box() {
+    // No stroke paint: the line takes the fill.
+    let Some(data) = draw_shape(
+        r##"{"kind":"line","width":160,"height":0,"stroke_width":10,"fill":"#00ff00"}"##,
+        "",
+    ) else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (100, 100, GREEN),
+            (25, 100, GREEN),
+            (174, 96, GREEN),
+            (15, 100, BLACK),
+            (185, 100, BLACK),
+            (100, 107, BLACK),
+            (100, 92, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_follows_transform() {
+    // 40 x 40 drawn at 2x scale, moved 50 px right: covers 110..190 x
+    // 60..140; turned 45 degrees its corners fall outside that square.
+    let Some(data) = draw_shape(
+        r##"{"kind":"rect","width":40,"height":40,"fill":"#ff0000"}"##,
+        r#","transform":{"x":50,"scale":2}"#,
+    ) else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (150, 100, RED),
+            (112, 62, RED),
+            (187, 137, RED),
+            (107, 100, BLACK),
+            (193, 100, BLACK),
+            (50, 100, BLACK),
+        ],
+    );
+    let Some(data) = draw_shape(
+        r##"{"kind":"rect","width":40,"height":40,"fill":"#ff0000"}"##,
+        r#","transform":{"x":50,"scale":2,"rotation":45}"#,
+    ) else {
+        return;
+    };
+    expect(
+        &data,
+        &[
+            (150, 100, RED),
+            (150, 47, RED),
+            (112, 62, BLACK),
+            (187, 137, BLACK),
+        ],
+    );
+}
+
+#[test]
+fn shape_thin_ellipse_keeps_its_whole_outline() {
+    // Flat, then ten times wider than the canvas: either way the outline is
+    // a band over y 97..=102 round the long axis, with nothing beside it.
+    let cases = [
+        (
+            r##"{"kind":"ellipse","width":160,"height":0,"fill":"none","stroke":"#ffffff",
+                "stroke_width":6}"##,
+            20..180,
+        ),
+        (
+            r##"{"kind":"ellipse","width":1920,"height":0.5,"fill":"none","stroke":"#ffffff",
+                "stroke_width":6}"##,
+            0..200,
+        ),
+    ];
+    for (shape, xs) in cases {
+        let Some(data) = draw_shape(shape, "") else {
+            return;
+        };
+        for x in xs {
+            let band = (97..=102).map(|y| (x, y, WHITE));
+            let spots: Vec<_> = band.chain([(x, 95, BLACK), (x, 104, BLACK)]).collect();
+            expect(&data, &spots);
+        }
+    }
+}
+
+#[test]
+fn shape_shown_below_its_texture_size_keeps_smooth_edges() {
+    // Scale keys up to 4 give a 4x texture, but at t 0.5 the clip still
+    // shows at scale 1: its edge must match a disc drawn at its own size.
+    let disc = r##"{"kind":"ellipse","width":120,"height":120,"fill":"#ffffff"}"##;
+    let Some(plain) = draw_shape(disc, "") else {
+        return;
+    };
+    let keys = r#","transform":{"scale":[{"t":1,"v":1},{"t":2,"v":4}]}"#;
+    let Some(big) = draw_shape(disc, keys) else {
+        return;
+    };
+    let worst = plain
+        .chunks(4)
+        .zip(big.chunks(4))
+        .map(|(a, b)| a[0].abs_diff(b[0]))
+        .max();
+    assert!(worst <= Some(32), "edges differ by up to {worst:?}");
+}
+
+#[test]
+fn texture_pool_reuses_busy_frames() {
+    let _gpu = gpu_lock();
+    let gpu = match Gpu::new() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("skipped: no GPU ({e:#})");
+            return;
+        }
+    };
+    // 16 layers of one size plus 30 sizes: more than the pool used to keep.
+    // Textures compare by identity, so sorted and deduped they form a set.
+    let frame = |pool: &mut TexPool| {
+        let mut got: Vec<_> = (0..16).map(|_| pool.take(&gpu, 64, 64, RGBA)).collect();
+        got.extend((0..30).map(|i| pool.take(&gpu, 8 + 2 * i, 8, RGBA)));
+        pool.end_frame();
+        got.sort();
+        got.dedup();
+        got
+    };
+    let mut pool = TexPool::default();
+    let first = frame(&mut pool);
+    assert_eq!(first.len(), 46);
+    assert_eq!(frame(&mut pool), first, "a steady frame must reuse");
+    for _ in 0..IDLE_FRAMES {
+        pool.end_frame();
+    }
+    let later = frame(&mut pool);
+    assert!(
+        later.iter().all(|t| !first.contains(t)),
+        "idle sizes must be freed"
+    );
 }
 
 /// How many pixels pass `f`, and their mean x and y.
