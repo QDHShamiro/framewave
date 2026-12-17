@@ -222,11 +222,53 @@ pub enum Blend {
     Add,
     Screen,
     Multiply,
+    Overlay,
+    SoftLight,
+    HardLight,
+    Darken,
+    Lighten,
+    Difference,
+    Exclusion,
+    ColorDodge,
+    ColorBurn,
 }
 
 impl Blend {
+    pub const ALL: [Blend; 13] = [
+        Blend::Normal,
+        Blend::Add,
+        Blend::Screen,
+        Blend::Multiply,
+        Blend::Overlay,
+        Blend::SoftLight,
+        Blend::HardLight,
+        Blend::Darken,
+        Blend::Lighten,
+        Blend::Difference,
+        Blend::Exclusion,
+        Blend::ColorDodge,
+        Blend::ColorBurn,
+    ];
+
     pub fn is_normal(&self) -> bool {
         *self == Blend::Normal
+    }
+
+    /// Mode number for the blend shader, `None` for the four modes the GPU
+    /// blend state does on its own (they need no copy of the canvas).
+    pub fn shader_mode(&self) -> Option<u32> {
+        match self {
+            Blend::Normal | Blend::Add | Blend::Screen | Blend::Multiply => None,
+            Blend::Overlay => Some(0),
+            Blend::SoftLight => Some(1),
+            Blend::HardLight => Some(2),
+            Blend::Darken => Some(3),
+            Blend::Lighten => Some(4),
+            Blend::Difference => Some(5),
+            Blend::Exclusion => Some(6),
+            Blend::ColorDodge => Some(7),
+            Blend::ColorBurn => Some(8),
+        }
     }
 }
 

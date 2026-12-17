@@ -7,5 +7,6 @@ pub mod edit;
 pub mod mcp;
 pub mod media;
 pub mod meta;
+pub mod ramp;
 pub mod store;
 pub mod tools;

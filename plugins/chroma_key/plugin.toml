@@ -1,0 +1,29 @@
+id = "chroma_key"
+name = "Chroma key"
+kind = "effect"
+description = "Removes a green (or any colour) screen and cleans the colour spill on the edges."
+tags = ["green screen", "key", "keying", "remove background", "blue screen", "after effects"]
+[[param]]
+id = "hue"
+label = "Key colour hue (120 green, 240 blue)"
+default = 120.0
+min = 0.0
+max = 360.0
+[[param]]
+id = "tolerance"
+label = "Tolerance"
+default = 0.3
+min = 0.0
+max = 1.0
+[[param]]
+id = "softness"
+label = "Edge softness"
+default = 0.1
+min = 0.0
+max = 1.0
+[[param]]
+id = "spill"
+label = "Spill removal"
+default = 0.6
+min = 0.0
+max = 1.0
