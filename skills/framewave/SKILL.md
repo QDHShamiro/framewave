@@ -33,6 +33,7 @@ Framewave edits a video through a project file (`*.fw.json`). Every tool runs as
 | Fix a cut without moving others | `roll edit.fw.json c3 0.4` (cut later), `slip edit.fw.json c3 -1` (other footage) |
 | Same look on many clips | `style edit.fw.json c1 c2 c3 c4` |
 | J or L cut | `detach edit.fw.json c3`, then `trim` the new audio clip |
+| Designed title, lower third, chart or card | `html edit.fw.json --code '<div class="card">…</div><style>…</style>' --at 1 --duration 3` (CSS animations play; check with `frame`) |
 | Title or hook text | `text edit.fw.json "Wait for it" --at 0 --duration 2 --pop` |
 | Effect / transition | `plugins` to list them, then `effect <clip> <plugin> --param k=v` / `transition <clip> whip` |
 | Many precise edits | `apply` with a JSON list of ops (`schema ops`) |

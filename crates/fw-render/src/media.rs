@@ -1,11 +1,11 @@
 //! Decoders and image textures used by the renderer, with bounded memory:
 //! one decoder per visible clip, dropped as soon as the clip is gone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use fw_media::{PixelFormat, VideoReader};
+use fw_media::{HtmlRenderer, PixelFormat, VideoReader};
 
 use crate::gpu::{Gpu, R8, RGBA, TexPool};
 use crate::pipes::{Pipes, Res, bind_group, pass};
@@ -20,8 +20,14 @@ struct Slot {
 pub struct MediaCache {
     slots: HashMap<String, Slot>,
     images: HashMap<(PathBuf, u32, u32), (wgpu::Texture, u64)>,
+    html: HtmlRenderer,
+    /// HTML frames on the GPU: (page, canvas, zoom bits, frame or MAX for a still page).
+    html_tex: HashMap<HtmlKey, (wgpu::Texture, u64)>,
+    html_still: HashSet<(PathBuf, (u32, u32), u64)>,
     frame: u64,
 }
+
+type HtmlKey = (PathBuf, (u32, u32), u64, u64);
 
 impl MediaCache {
     pub fn begin_frame(&mut self) {
@@ -34,6 +40,9 @@ impl MediaCache {
         self.slots.retain(|_, s| s.used == f);
         if self.images.len() > 48 {
             self.images.retain(|_, (_, used)| *used + 300 > f);
+        }
+        if self.html_tex.len() > 8 {
+            self.html_tex.retain(|_, (_, used)| *used == f);
         }
     }
 
@@ -160,6 +169,46 @@ impl MediaCache {
         let tex = gpu.texture(w, h, RGBA);
         gpu.upload(&tex, &f.data, w * 4);
         self.images.insert(key, (tex.clone(), self.frame));
+        Ok(tex)
+    }
+
+    /// Frame of an HTML page at clip time `t` (see [`fw_media::html`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn html(
+        &mut self,
+        gpu: &Gpu,
+        project_dir: &Path,
+        page: &Path,
+        canvas: (u32, u32),
+        zoom: f64,
+        fps: f64,
+        t: f64,
+    ) -> Result<wgpu::Texture> {
+        let page_key = (
+            page.to_path_buf(),
+            canvas,
+            zoom.to_bits() ^ fw_media::html::stamp(page),
+        );
+        let idx = if self.html_still.contains(&page_key) {
+            u64::MAX
+        } else {
+            (t.max(0.0) * fps.max(1.0)).round() as u64
+        };
+        let key = (page_key.0.clone(), canvas, page_key.2, idx);
+        if let Some((tex, used)) = self.html_tex.get_mut(&key) {
+            *used = self.frame;
+            return Ok(tex.clone());
+        }
+        let f = self.html.frame(project_dir, page, canvas, zoom, fps, t)?;
+        let tex = gpu.texture(f.width, f.height, RGBA);
+        gpu.upload(&tex, &f.rgba, f.width * 4);
+        let key = if f.still {
+            self.html_still.insert(page_key);
+            (key.0, canvas, key.2, u64::MAX)
+        } else {
+            key
+        };
+        self.html_tex.insert(key, (tex.clone(), self.frame));
         Ok(tex)
     }
 
