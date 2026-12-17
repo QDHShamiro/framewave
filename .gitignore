@@ -9,3 +9,5 @@ graphify-out/
 node_modules/
 dist/
 crates/framewave-app/gen/
+crates/framewave-app/binaries/
+dist-release/

@@ -405,7 +405,8 @@ fn main() {
             position,
             save_dialog,
             pick_media,
-            start_path
+            start_path,
+            ffmpeg_ok
         ])
         .setup(move |app| {
             app.manage(StartPath(start.map(|p| p.to_string_lossy().into_owned())));
@@ -426,6 +427,20 @@ mod tests {
         assert_eq!(super::percent_decode("100%"), "100%");
         assert_eq!(super::percent_decode("%E2%9C%93"), "✓");
     }
+}
+
+/// Whether ffmpeg runs; the app can't read or export anything without it.
+#[tauri::command]
+async fn ffmpeg_ok() -> bool {
+    tauri::async_runtime::spawn_blocking(|| {
+        fw_media::proc::ffmpeg()
+            .arg("-version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false)
 }
 
 #[tauri::command]

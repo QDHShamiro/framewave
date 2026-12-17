@@ -92,6 +92,11 @@
     api.startPath().then((p) => {
       if (p) void open(p);
     });
+    api.ffmpegOk().then((ok) => {
+      if (!ok)
+        app.error =
+          "FFmpeg not found. Install it (Windows: winget install Gyan.FFmpeg) or put ffmpeg next to Framewave, then restart.";
+    });
     return () => unlisten.forEach((u) => u.then((f) => f()));
   });
 </script>

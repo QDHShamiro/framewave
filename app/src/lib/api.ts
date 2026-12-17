@@ -15,5 +15,6 @@ export const api = {
   pickMedia: () => invoke<string[]>("pick_media"),
   saveDialog: (name: string) => invoke<string | null>("save_dialog", { name }),
   startPath: () => invoke<string | null>("start_path"),
+  ffmpegOk: () => invoke<boolean>("ffmpeg_ok"),
   plugins: async () => (await invoke<{ plugins: PluginInfo[] }>("tool", { name: "plugins", args: {} })).plugins,
 };

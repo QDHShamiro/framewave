@@ -30,7 +30,11 @@ framewave render clip.fw.json -o clip.mp4
 
 ## Install
 
-You need **FFmpeg** on `PATH` and a GPU with Vulkan, DX12 or Metal.
+You need **FFmpeg** and a GPU with Vulkan, DX12 or Metal. Framewave finds FFmpeg through `FRAMEWAVE_FFMPEG`, next to its own program file, or on `PATH` (Windows: `winget install Gyan.FFmpeg`).
+
+**Download:** the [latest release](https://github.com/QDHShamiro/framewave/releases/latest) has the Windows setup (installs for your user, no admin), a `.deb` and an AppImage for Linux, and CLI-only zips. The app installs the `framewave` CLI next to itself.
+
+**From source:**
 
 ```sh
 cargo install --git https://github.com/QDHShamiro/framewave framewave
