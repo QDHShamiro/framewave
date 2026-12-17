@@ -3,10 +3,18 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
 
 use fw_core::Project;
 use fw_media::{EncodeOptions, proc};
 use fw_render::{ExportOptions, RenderOptions, Renderer, export};
+
+/// One GPU test at a time: software Vulkan (lavapipe in CI) can crash when
+/// several devices are created in parallel.
+fn gpu_lock() -> MutexGuard<'static, ()> {
+    static GPU: Mutex<()> = Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn renderer(base: &Path) -> Option<Renderer> {
     match Renderer::new(
@@ -50,6 +58,7 @@ fn project(json: &str) -> Project {
 
 #[test]
 fn colors_blend_and_transform() {
+    let _gpu = gpu_lock();
     let dir = tempfile::tempdir().unwrap();
     let Some(mut r) = renderer(dir.path()) else {
         return;
@@ -74,6 +83,7 @@ fn colors_blend_and_transform() {
 
 #[test]
 fn text_and_effects_draw() {
+    let _gpu = gpu_lock();
     let dir = tempfile::tempdir().unwrap();
     let Some(mut r) = renderer(dir.path()) else {
         return;
@@ -98,6 +108,7 @@ fn text_and_effects_draw() {
 
 #[test]
 fn pack_i420_levels_odd_half_height() {
+    let _gpu = gpu_lock();
     let dir = tempfile::tempdir().unwrap();
     let Some(mut r) = renderer(dir.path()) else {
         return;
@@ -124,6 +135,7 @@ fn pack_i420_levels_odd_half_height() {
 
 #[test]
 fn export_video_with_transition_and_audio() {
+    let _gpu = gpu_lock();
     if !have_ffmpeg() {
         eprintln!("skipped: no ffmpeg");
         return;
