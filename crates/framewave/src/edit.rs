@@ -641,7 +641,8 @@ pub struct KeyframeArgs {
     #[arg(long, required_unless_present = "remove")]
     pub v: Option<f64>,
     /// Curve to the next key: linear, in, out, in_out, hold, back, expo,
-    /// bounce, elastic, sine, circ.
+    /// bounce, elastic, sine, circ, easy_ease, or your own Bezier
+    /// `bezier(x1,y1,x2,y2)` like CSS.
     #[arg(long)]
     pub ease: Option<String>,
     /// Remove the keyframe at `t` instead of setting one.
@@ -665,9 +666,9 @@ pub fn keyframe(a: KeyframeArgs) -> Result<Value> {
     let v =
         a.v.context("keyframe needs a value (v) unless remove is set")?;
     let ease: Ease = match a.ease {
-        Some(e) => {
-            serde_json::from_value(json!(e)).with_context(|| format!("unknown ease '{e}'"))?
-        }
+        Some(e) => Ease::parse(&e).with_context(|| {
+            format!("unknown ease '{e}': use a name like out or easy_ease, or bezier(x1,y1,x2,y2)")
+        })?,
         None => Ease::default(),
     };
     run_ops(

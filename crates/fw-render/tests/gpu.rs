@@ -370,3 +370,45 @@ fn mask_and_keys_cut_out_the_layer() {
     assert!(near(px(&d, w, 2, 2), [0, 0, 255, 255], 3));
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
+
+#[test]
+fn motion_blur_smears_fast_moves_only() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    // A 40x10 white bar crossing the canvas at 3000 px/s: 50 px per
+    // 180-degree shutter at 30 fps.
+    let json = |settings: &str, clip: &str| {
+        project(&format!(
+            r##"{{"settings":{{"width":400,"height":100,"fps":30{settings}}},"tracks":[
+              {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":1,"color":"#ffffff"{clip},
+                 "transform":{{"scale":0.1,"x":[{{"t":0,"v":-600}},{{"t":0.4,"v":600}}]}}}}]}}]}}"##
+        ))
+    };
+    let probe = |r: &mut Renderer, p: &Project| {
+        let (w, _, data) = r.frame_rgba(p, 0.2).unwrap();
+        (px(&data, w, 200, 50)[0], px(&data, w, 230, 50)[0])
+    };
+    let (mid, trail) = probe(&mut r, &json("", ""));
+    assert!(
+        (185..=225).contains(&mid),
+        "centre covered 80% of the shutter: {mid}"
+    );
+    assert!((45..=110).contains(&trail), "smear past the edge: {trail}");
+    let sharp = [
+        json(r#","motion_blur":{"on":false}"#, ""),
+        json("", r#","motion_blur":false"#),
+    ];
+    for p in &sharp {
+        assert_eq!(probe(&mut r, p), (255, 0), "no blur when switched off");
+    }
+    let still = project(
+        r##"{"settings":{"width":400,"height":100,"fps":30},"tracks":[
+          {"id":"v1","kind":"video","clips":[{"start":0,"duration":1,"color":"#ffffff",
+             "transform":{"scale":0.1}}]}]}"##,
+    );
+    assert_eq!(probe(&mut r, &still), (255, 0), "still clips stay sharp");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}

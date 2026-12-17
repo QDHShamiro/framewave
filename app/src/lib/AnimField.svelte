@@ -4,6 +4,7 @@
   // value writes a key at the playhead, like the stopwatch in After Effects.
   import { app, fps, run, seek } from "./state.svelte";
   import { EASES, animAt, animOf, keys } from "./anim";
+  import CurveEditor from "./CurveEditor.svelte";
   import type { Clip } from "./types";
 
   let {
@@ -55,9 +56,11 @@
     }
   }
 
-  async function setEase(e: Event) {
-    if (here) await run("apply", { ops: [key(here.t, here.v, (e.currentTarget as HTMLSelectElement).value)] });
+  async function setEase(ease: string) {
+    if (here) await run("apply", { ops: [key(here.t, here.v, ease)] });
   }
+
+  const named = (e?: string) => (EASES as readonly string[]).includes(e ?? "linear");
 </script>
 
 <div class="field" data-path={path}>
@@ -70,9 +73,11 @@
     <button class="nav" disabled={!next} onclick={() => next && seek(clip.start + next.t)} title="Next keyframe" aria-label="Next keyframe">▶</button>
   </div>
   {#if here}
-    <select class="ease" value={here.ease ?? "linear"} onchange={setEase} title="Curve to the next keyframe">
+    <select class="ease" value={here.ease ?? "linear"} onchange={(e) => setEase(e.currentTarget.value)} title="Curve to the next keyframe">
+      {#if !named(here.ease)}<option value={here.ease}>custom curve</option>{/if}
       {#each EASES as e (e)}<option value={e}>{e.replace("_", " ")}</option>{/each}
     </select>
+    {#if next}<CurveEditor value={here.ease} onchange={setEase} />{/if}
   {/if}
 </div>
 

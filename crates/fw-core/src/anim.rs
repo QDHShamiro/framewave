@@ -1,6 +1,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use crate::ease::Ease;
+
 /// A number that is either constant or animated with keyframes.
 /// JSON: `1.0` or `[{"t":0,"v":1},{"t":0.25,"v":1.12,"ease":"out"}]`.
 /// Key times are seconds relative to the clip start.
@@ -18,95 +20,6 @@ pub struct Key {
     /// Easing from this key to the next one.
     #[serde(default, skip_serializing_if = "Ease::is_linear")]
     pub ease: Ease,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Ease {
-    #[default]
-    Linear,
-    In,
-    Out,
-    InOut,
-    Hold,
-    /// Overshoots a little before settling, for pop-in animations.
-    Back,
-    /// Sharp exponential curve, for speed ramps and whips.
-    Expo,
-    /// Lands and bounces like a dropped ball.
-    Bounce,
-    /// Overshoots and springs back and forth.
-    Elastic,
-    /// Soft start and end.
-    Sine,
-    /// Fast start, long smooth landing.
-    Circ,
-}
-
-impl Ease {
-    pub fn is_linear(&self) -> bool {
-        *self == Ease::Linear
-    }
-
-    pub fn apply(self, x: f64) -> f64 {
-        let x = x.clamp(0.0, 1.0);
-        match self {
-            Ease::Linear => x,
-            Ease::In => x * x * x,
-            Ease::Out => 1.0 - (1.0 - x).powi(3),
-            Ease::InOut => {
-                if x < 0.5 {
-                    4.0 * x * x * x
-                } else {
-                    1.0 - (-2.0 * x + 2.0).powi(3) / 2.0
-                }
-            }
-            Ease::Hold => 0.0,
-            Ease::Back => {
-                let c1 = 1.70158;
-                let c3 = c1 + 1.0;
-                1.0 + c3 * (x - 1.0).powi(3) + c1 * (x - 1.0).powi(2)
-            }
-            Ease::Expo => {
-                if x <= 0.0 {
-                    0.0
-                } else if x >= 1.0 {
-                    1.0
-                } else if x < 0.5 {
-                    2f64.powf(20.0 * x - 10.0) / 2.0
-                } else {
-                    (2.0 - 2f64.powf(-20.0 * x + 10.0)) / 2.0
-                }
-            }
-            Ease::Bounce => bounce_out(x),
-            Ease::Elastic => {
-                if x <= 0.0 || x >= 1.0 {
-                    x
-                } else {
-                    let c4 = std::f64::consts::TAU / 3.0;
-                    2f64.powf(-10.0 * x) * ((x * 10.0 - 0.75) * c4).sin() + 1.0
-                }
-            }
-            Ease::Sine => -((std::f64::consts::PI * x).cos() - 1.0) / 2.0,
-            Ease::Circ => (1.0 - (x - 1.0).powi(2)).sqrt(),
-        }
-    }
-}
-
-fn bounce_out(x: f64) -> f64 {
-    let (n, d) = (7.5625, 2.75);
-    if x < 1.0 / d {
-        n * x * x
-    } else if x < 2.0 / d {
-        let x = x - 1.5 / d;
-        n * x * x + 0.75
-    } else if x < 2.5 / d {
-        let x = x - 2.25 / d;
-        n * x * x + 0.9375
-    } else {
-        let x = x - 2.625 / d;
-        n * x * x + 0.984375
-    }
 }
 
 impl Default for Anim {

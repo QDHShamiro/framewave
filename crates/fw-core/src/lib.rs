@@ -2,6 +2,7 @@
 //! No I/O besides loading/saving JSON, so it runs anywhere (CLI, app, tests).
 
 pub mod anim;
+pub mod ease;
 pub mod editor;
 pub mod model;
 pub mod motion;

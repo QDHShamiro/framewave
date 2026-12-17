@@ -144,6 +144,9 @@ pub fn reframe(project: &Project, base: &Path, o: &ReframeOptions) -> Result<Vec
         height: Some(o.height),
         fps: None,
         background: None,
+        motion_blur: None,
+        shutter_angle: None,
+        blur_samples: None,
     }];
     for t in project.tracks.iter().filter(|t| t.kind == TrackKind::Video) {
         for c in t.clips.iter().filter(|c| c.kind() == ClipKind::Media) {
