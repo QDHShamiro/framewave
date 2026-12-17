@@ -80,6 +80,7 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                 c.src.is_some(),
                 c.text.is_some(),
                 c.color.is_some(),
+                c.shape.is_some(),
                 c.adjust,
             ]
             .iter()
@@ -89,7 +90,7 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                 err(
                     cid,
                     format!(
-                        "clip {} needs exactly one of src, text, color or adjust (has {sources})",
+                        "clip {} needs exactly one of src, text, color, shape or adjust (has {sources})",
                         c.id
                     ),
                 );
@@ -111,6 +112,16 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                     format!("clip {} colour {col} is not #rrggbb or #rrggbbaa", c.id),
                 );
             }
+            if let Some(s) = &c.shape {
+                for e in s.problems() {
+                    err(cid, format!("clip {} shape {e}", c.id));
+                }
+            }
+            if let Some(s) = &c.text {
+                for e in text_problems(s) {
+                    err(cid, format!("clip {} text {e}", c.id));
+                }
+            }
             if c.speed.max_value() <= 0.0 && !c.speed.is_animated() {
                 err(cid, format!("clip {} speed must be > 0", c.id));
             }
@@ -131,6 +142,28 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                     ),
                 });
             }
+        }
+    }
+    out
+}
+
+/// Bad colours in the look of a text clip.
+fn text_problems(s: &crate::model::TextStyle) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(f) = &s.fill
+        && let Err(e) = crate::paint::Paint::check(f)
+    {
+        out.push(format!("fill {e}"));
+    }
+    let colours = [
+        ("shadow", s.shadow.as_ref().map(|x| &x.color)),
+        ("glow", s.glow.as_ref().map(|x| &x.color)),
+    ];
+    for (what, col) in colours {
+        if let Some(col) = col
+            && parse_color(col).is_none()
+        {
+            out.push(format!("{what} colour {col} is not #rrggbb or #rrggbbaa"));
         }
     }
     out

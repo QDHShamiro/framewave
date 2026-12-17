@@ -630,6 +630,8 @@ impl Renderer {
                     }
                 }
             }
+            // Drawn by the shape pipeline (feat/shapes).
+            ClipKind::Shape => Ok(None),
             ClipKind::Adjust => Ok(None),
         }
     }
