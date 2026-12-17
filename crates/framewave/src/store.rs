@@ -288,16 +288,23 @@ mod tests {
         let mut d = Doc::open(&path).unwrap();
         let err = d
             .edit(
-                &[Op::AddMarker {
-                    t: f64::NAN,
-                    label: "x".into(),
+                // Op checks let a NaN fps through; the save check stops it.
+                &[Op::SetSettings {
+                    width: None,
+                    height: None,
+                    fps: Some(f64::NAN),
+                    background: None,
+                    motion_blur: None,
+                    shutter_angle: None,
+                    blur_samples: None,
                 }],
-                "marker",
+                "settings",
             )
             .unwrap_err()
             .to_string();
         assert!(err.contains("NaN or infinite"), "{err}");
-        assert!(Doc::open(&path).unwrap().project.markers.is_empty());
+        let saved = Doc::open(&path).unwrap().project.settings.fps;
+        assert_eq!(saved, Project::default().settings.fps);
         assert!(d.undo().is_err(), "no undo step for an edit never saved");
     }
 
