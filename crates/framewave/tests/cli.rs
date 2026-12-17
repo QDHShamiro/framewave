@@ -145,3 +145,66 @@ fn edit_undo_and_render_through_the_cli() {
     let len = probe["duration"].as_f64().unwrap();
     assert!((len - d).abs() < 0.15, "rendered {len}s, timeline {d}s");
 }
+
+#[test]
+fn text_fill_shadow_glow_and_motion_through_the_cli() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    json(
+        dir,
+        &["new", "p.fw.json", "--width", "640", "--height", "360"],
+    );
+    // A bare --shadow is the default shadow, even with a flag after it.
+    let neon = [
+        "text",
+        "p.fw.json",
+        "Neon",
+        "--fill",
+        "linear(#ff0000,#0000ff,90)",
+        "--shadow",
+        "--glow",
+        "#00ffff,30,2",
+        "--motion",
+        "blur-in",
+    ];
+    json(dir, &neon);
+    let drop = ["--at", "3", "--shadow", "#ff0000,4", "--motion", "bounce"];
+    json(dir, &[&["text", "p.fw.json", "Drop"][..], &drop].concat());
+    let info = json(dir, &["info", "p.fw.json", "--json"]);
+    let texts: Vec<&Value> = info["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|t| t["clips"].as_array().unwrap())
+        .map(|c| &c["text"])
+        .collect();
+    let (neon, drop) = (texts[0], texts[1]);
+    assert_eq!(neon["fill"], "linear(#ff0000,#0000ff,90)");
+    let shadow = serde_json::json!({"color": "#000000b3", "x": 0.0, "y": 6.0, "blur": 12.0});
+    assert_eq!(neon["shadow"], shadow);
+    let glow = serde_json::json!({"color": "#00ffff", "radius": 30.0, "strength": 2.0});
+    assert_eq!(neon["glow"], glow);
+    assert_eq!(neon["anim"]["style"], "blur_in");
+    assert_eq!(
+        (
+            drop["shadow"]["color"].as_str(),
+            drop["shadow"]["x"].as_f64()
+        ),
+        (Some("#ff0000"), Some(4.0))
+    );
+    assert_eq!(drop["anim"]["style"], "bounce");
+
+    // Bad values fail, naming the value and the forms that work.
+    for (flag, value, hint) in [
+        ("--fill", "linear(red,blue)", "radial(#a,#b)"),
+        ("--shadow", "#000,0,6,999", "COLOR,X,Y,BLUR"),
+        ("--glow", "teal", "COLOR,RADIUS,STRENGTH"),
+        ("--motion", "spin", "blur_in, reveal, wave, glitch, bounce"),
+    ] {
+        let (good, err) = fw(dir, &["text", "p.fw.json", "x", flag, value]);
+        assert!(
+            !good && err.contains(value) && err.contains(hint),
+            "{flag} {value}: {err}"
+        );
+    }
+}

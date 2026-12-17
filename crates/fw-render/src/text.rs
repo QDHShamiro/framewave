@@ -1,13 +1,20 @@
-//! Text to a premultiplied RGBA image: wrapping, alignment, outline and a
-//! rounded background box. Bundled OFL fonts plus any .ttf/.otf file.
+//! Text to a premultiplied RGBA image: wrapping, alignment, gradient fill,
+//! outline, drop shadow, glow, a rounded background box and letters that
+//! move one by one. Bundled OFL fonts plus any .ttf/.otf file.
+
+mod fx;
+mod paint;
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
 use fw_core::{Align, GlyphLook, TextStyle, parse_color};
 
-use crate::edt::edt;
+use crate::blur::box_radius;
+use fx::{Fx, draw_box};
+use paint::letters;
 
 const BUNDLED: &[(&str, &[u8])] = &[
     (
@@ -175,45 +182,147 @@ pub fn glyph_looks(style: &TextStyle, t: f64, len: f64) -> Vec<GlyphLook> {
     out
 }
 
-/// Where the glyphs went: the shape mask, the part drawn lit and, for
-/// animated text, how visible each pixel is.
+/// Hashes letter looks as precisely as they show in letters `px` image
+/// pixels high: alpha in 1/255 steps, size and rise to a quarter pixel,
+/// and the sideways move, colour split and blur radius exactly as the
+/// rasteriser rounds them. Looks that hash the same draw the same blur and
+/// split, at most a pixel apart.
+pub fn hash_looks(looks: &[GlyphLook], px: f32, state: &mut impl Hasher) {
+    let q = |v: f32, steps: f32| (v * steps).round() as i32;
+    for g in looks {
+        (
+            q(g.alpha, 255.0),
+            q(g.scale, px * 4.0),
+            q(g.dx, px),
+            q(g.dy, px * 4.0),
+            box_radius(g.blur * px),
+            q(g.split, px),
+            g.mask,
+            g.lit,
+        )
+            .hash(state);
+    }
+}
+
+/// Where the glyphs went: the shape mask, the part drawn lit, for animated
+/// text how visible each pixel is, and the letters drawn on their own
+/// because they are blurred or split.
 struct Glyphs {
     mask: Vec<f32>,
     lit: Vec<f32>,
     fade: Option<Vec<f32>>,
+    loose: Vec<Glyph>,
 }
 
-struct Layout<'a> {
-    lines: &'a [String],
-    widths: &'a [f32],
+/// One letter's coverage, placed at pixel (x, y), with its look and the
+/// rows it may use.
+struct Glyph {
+    x: i64,
+    y: i64,
+    w: usize,
+    h: usize,
+    cov: Vec<u8>,
+    look: GlyphLook,
+    rows: (usize, usize),
+}
+
+/// The wrapped lines and where they go in an image of `size` pixels.
+struct Layout {
+    lines: Vec<String>,
+    widths: Vec<f32>,
     text_w: f32,
+    text_h: f32,
     pad: f32,
     ascent: f32,
     line_h: f32,
-    reach: f32,
+    outline: f32,
+    bg_pad: f32,
+    size: (usize, usize),
+}
+
+impl Layout {
+    /// Wraps `style` at `px` pixels (`scale` canvas pixels per style pixel)
+    /// and leaves `room` more pixels on every side.
+    fn new(
+        style: &TextStyle,
+        font: &fontdue::Font,
+        (px, scale): (f32, f32),
+        max_w: f32,
+        room: f32,
+    ) -> Layout {
+        let lines = wrap(font, &shown(style), px, max_w.max(px));
+        let (ascent, line_h) = font
+            .horizontal_line_metrics(px)
+            .map(|m| (m.ascent, m.new_line_size))
+            .unwrap_or((px * 0.8, px * 1.2));
+        let line_h = line_h.max(px * 0.9);
+        let outline = if style.outline.is_some() {
+            (style.outline_width as f32 * scale).max(0.0)
+        } else {
+            0.0
+        };
+        let bg_pad = if style.background.is_some() {
+            px * 0.28
+        } else {
+            0.0
+        };
+        // Moving letters need room too, the same all clip long so the
+        // layer keeps its size and place.
+        let grow_room = style.anim.as_ref().map_or(0.0, |a| px * a.style.reach());
+        let pad = (outline + bg_pad + room + grow_room + 2.0).ceil();
+        let widths: Vec<f32> = lines.iter().map(|l| measure(font, l, px)).collect();
+        let text_w = widths.iter().cloned().fold(0.0, f32::max).ceil();
+        let text_h = (line_h * lines.len() as f32).ceil();
+        let w = ((text_w + pad * 2.0) as usize).max(2);
+        let h = ((text_h + pad * 2.0) as usize).max(2);
+        Layout {
+            lines,
+            widths,
+            text_w,
+            text_h,
+            pad,
+            ascent,
+            line_h,
+            outline,
+            bg_pad,
+            size: (w, h),
+        }
+    }
+
+    /// Where line `li` starts inside the text box.
+    fn shift(&self, align: Align, li: usize) -> f32 {
+        match align {
+            Align::Left => 0.0,
+            Align::Center => (self.text_w - self.widths[li]) / 2.0,
+            Align::Right => self.text_w - self.widths[li],
+        }
+    }
+
+    /// Rows of the box of line `li`, which masked letters do not leave.
+    fn band(&self, li: usize) -> (usize, usize) {
+        let top = self.pad + li as f32 * self.line_h;
+        let row = |y: f32| (y.round().max(0.0) as usize).min(self.size.1);
+        (row(top), row(top + self.line_h))
+    }
 }
 
 fn draw_glyphs(
     style: &TextStyle,
     font: &fontdue::Font,
     px: f32,
-    (w, h): (usize, usize),
     l: &Layout,
     looks: &[GlyphLook],
 ) -> Glyphs {
+    let (w, h) = l.size;
     let mut g = Glyphs {
         mask: vec![0f32; w * h],
         lit: vec![0f32; w * h],
         fade: (!looks.is_empty()).then(|| vec![0f32; w * h]),
+        loose: Vec::new(),
     };
-    let mut ci = 0usize;
+    let mut looks = looks.iter().copied();
     for (li, line) in l.lines.iter().enumerate() {
-        let shift = match style.align {
-            Align::Left => 0.0,
-            Align::Center => (l.text_w - l.widths[li]) / 2.0,
-            Align::Right => l.text_w - l.widths[li],
-        };
-        let mut pen = l.pad + shift;
+        let mut pen = l.pad + l.shift(style.align, li);
         let baseline = l.pad + l.ascent + li as f32 * l.line_h;
         let mut prev = None;
         for c in line.chars() {
@@ -222,43 +331,20 @@ fn draw_glyphs(
             }
             let m = font.metrics(c, px);
             let look = if c.is_whitespace() {
-                GlyphLook::PLAIN
-            } else {
-                ci += 1;
-                looks.get(ci - 1).copied().unwrap_or(GlyphLook::PLAIN)
-            };
-            if look.alpha > 0.0 && !c.is_whitespace() {
-                // Scale around the glyph's centre, move by `dy` em.
-                let cx = pen + m.xmin as f32 + m.width as f32 / 2.0;
-                let cy = baseline - m.ymin as f32 - m.height as f32 / 2.0 + look.dy * px;
-                let (sm, bmp) = font.rasterize(c, px * look.scale.max(0.01));
-                let gx = (cx - sm.width as f32 / 2.0).round() as i64;
-                let gy = (cy - sm.height as f32 / 2.0).round() as i64;
-                for yy in 0..sm.height {
-                    for xx in 0..sm.width {
-                        let (x, y) = (gx + xx as i64, gy + yy as i64);
-                        if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
-                            let a = bmp[yy * sm.width + xx] as f32 / 255.0;
-                            let i = y as usize * w + x as usize;
-                            g.mask[i] = g.mask[i].max(a);
-                            if look.lit {
-                                g.lit[i] = g.lit[i].max(a);
-                            }
-                        }
-                    }
+                GlyphLook {
+                    alpha: 0.0,
+                    ..GlyphLook::PLAIN
                 }
-                if let Some(fade) = g.fade.as_mut() {
-                    let r = l.reach;
-                    let x0 = (gx as f32 - r).max(0.0) as usize;
-                    let y0 = (gy as f32 - r).max(0.0) as usize;
-                    let x1 = ((gx + sm.width as i64) as f32 + r).clamp(0.0, w as f32) as usize;
-                    let y1 = ((gy + sm.height as i64) as f32 + r).clamp(0.0, h as f32) as usize;
-                    for y in y0..y1 {
-                        for x in x0..x1 {
-                            let i = y * w + x;
-                            fade[i] = fade[i].max(look.alpha);
-                        }
-                    }
+            } else {
+                looks.next().unwrap_or(GlyphLook::PLAIN)
+            };
+            if look.alpha > 0.0 {
+                let rows = if look.mask { l.band(li) } else { (0, h) };
+                let glyph = place(font, c, &m, (pen, baseline, px), look, rows);
+                if box_radius(look.blur * px) > 0 || (look.split * px).round() != 0.0 {
+                    g.loose.push(glyph);
+                } else {
+                    stamp(&mut g, &glyph, w, l.outline + 2.0);
                 }
             }
             pen += m.advance_width;
@@ -268,9 +354,67 @@ fn draw_glyphs(
     g
 }
 
+/// Rasterises letter `c` (plain metrics `m`) with its look, from the pen
+/// position and baseline at `px` pixels.
+fn place(
+    font: &fontdue::Font,
+    c: char,
+    m: &fontdue::Metrics,
+    (pen, baseline, px): (f32, f32, f32),
+    look: GlyphLook,
+    rows: (usize, usize),
+) -> Glyph {
+    // Scale around the glyph's centre, move by `dx`, `dy` em; sideways in
+    // whole pixels, the steps `hash_looks` keys.
+    let cx = pen + m.xmin as f32 + m.width as f32 / 2.0;
+    let cy = baseline - m.ymin as f32 - m.height as f32 / 2.0 + look.dy * px;
+    let (sm, cov) = font.rasterize(c, px * look.scale.max(0.01));
+    Glyph {
+        x: (cx - sm.width as f32 / 2.0).round() as i64 + (look.dx * px).round() as i64,
+        y: (cy - sm.height as f32 / 2.0).round() as i64,
+        w: sm.width,
+        h: sm.height,
+        cov,
+        look,
+        rows,
+    }
+}
+
+/// Adds a sharp letter to the shared planes (`w` wide), within its rows.
+/// `reach` grows its fade box so the outline fades with it.
+fn stamp(g: &mut Glyphs, gl: &Glyph, w: usize, reach: f32) {
+    let (top, bottom) = gl.rows;
+    for yy in 0..gl.h {
+        for xx in 0..gl.w {
+            let (x, y) = (gl.x + xx as i64, gl.y + yy as i64);
+            if x >= 0 && y >= top as i64 && (x as usize) < w && (y as usize) < bottom {
+                let a = gl.cov[yy * gl.w + xx] as f32 / 255.0;
+                let i = y as usize * w + x as usize;
+                g.mask[i] = g.mask[i].max(a);
+                if gl.look.lit {
+                    g.lit[i] = g.lit[i].max(a);
+                }
+            }
+        }
+    }
+    if let Some(fade) = g.fade.as_mut() {
+        let x0 = (gl.x as f32 - reach).max(0.0) as usize;
+        let y0 = (gl.y as f32 - reach).max(top as f32) as usize;
+        let x1 = ((gl.x + gl.w as i64) as f32 + reach).clamp(0.0, w as f32) as usize;
+        let y1 = ((gl.y + gl.h as i64) as f32 + reach).clamp(0.0, bottom as f32) as usize;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = y * w + x;
+                fade[i] = fade[i].max(gl.look.alpha);
+            }
+        }
+    }
+}
+
 /// Renders `style` at `scale` (canvas pixels per style pixel). `max_w` is
 /// the wrap width in output pixels. `extra_pad` leaves room for effects.
 /// `looks` (from [`glyph_looks`]) animates single letters; empty = still.
+/// Layers from the bottom: background box, shadow, glow, outline, fill.
 pub fn rasterize(
     style: &TextStyle,
     font: &fontdue::Font,
@@ -280,108 +424,22 @@ pub fn rasterize(
     looks: &[GlyphLook],
 ) -> TextImage {
     let px = (style.size as f32 * scale).max(1.0);
-    let content = shown(style);
-    let lines = wrap(font, &content, px, max_w.max(px));
-    let lm = font.horizontal_line_metrics(px);
-    let (ascent, line_h) = lm
-        .map(|m| (m.ascent, m.new_line_size))
-        .unwrap_or((px * 0.8, px * 1.2));
-    let line_h = line_h.max(px * 0.9);
-    let outline = if style.outline.is_some() {
-        (style.outline_width as f32 * scale).max(0.0)
-    } else {
-        0.0
-    };
-    let bg_pad = if style.background.is_some() {
-        px * 0.28
-    } else {
-        0.0
-    };
-    let grow_room = if style.anim.is_some() { px * 0.4 } else { 0.0 };
-    let pad = (outline + bg_pad + extra_pad + grow_room + 2.0).ceil();
-    let widths: Vec<f32> = lines.iter().map(|l| measure(font, l, px)).collect();
-    let text_w = widths.iter().cloned().fold(0.0, f32::max).ceil();
-    let text_h = (line_h * lines.len() as f32).ceil();
-    let w = (text_w + pad * 2.0) as usize;
-    let h = (text_h + pad * 2.0) as usize;
-    let w = w.max(2);
-    let h = h.max(2);
-
-    let layout = Layout {
-        lines: &lines,
-        widths: &widths,
-        text_w,
-        pad,
-        ascent,
-        line_h,
-        reach: outline + 2.0,
-    };
-    let Glyphs { mask, lit, fade } = draw_glyphs(style, font, px, (w, h), &layout, looks);
-
-    let fill = parse_color(&style.color).unwrap_or([1.0; 4]);
-    let mut rgba = vec![0f32; w * h * 4];
-    if let (Some(oc), true) = (
-        style.outline.as_deref().and_then(parse_color),
-        outline > 0.0,
-    ) {
-        let mut dist: Vec<f64> = mask
-            .iter()
-            .map(|&a| if a >= 0.5 { 0.0 } else { 1e10 })
-            .collect();
-        edt(&mut dist, w, h);
-        for i in 0..w * h {
-            let d = dist[i].sqrt() as f32;
-            let oa = (outline + 0.5 - d).clamp(0.0, 1.0).max(mask[i]) * oc[3];
-            for k in 0..3 {
-                rgba[i * 4 + k] = oc[k] * oa;
-            }
-            rgba[i * 4 + 3] = oa;
-        }
-    }
-    let hi = style
-        .anim
-        .as_ref()
-        .and_then(|a| a.highlight.as_deref())
-        .and_then(parse_color)
-        .unwrap_or(fill);
-    for i in 0..w * h {
-        let on = if mask[i] > 0.0 { lit[i] / mask[i] } else { 0.0 };
-        let col: [f32; 4] = [0, 1, 2, 3].map(|k| fill[k] + (hi[k] - fill[k]) * on);
-        let a = mask[i] * col[3];
-        for k in 0..3 {
-            rgba[i * 4 + k] = col[k] * a + rgba[i * 4 + k] * (1.0 - a);
-        }
-        rgba[i * 4 + 3] = a + rgba[i * 4 + 3] * (1.0 - a);
-    }
-    if let Some(fade) = &fade {
-        for (px4, f) in rgba.chunks_mut(4).zip(fade) {
-            px4.iter_mut().for_each(|v| *v *= f);
-        }
-    }
+    let fx = Fx::new(style, scale);
+    let l = Layout::new(style, font, (px, scale), max_w, extra_pad + fx.room());
+    let (w, h) = l.size;
+    let glyphs = draw_glyphs(style, font, px, &l, looks);
+    let mut tmp = Vec::new();
+    let mut rgba = letters(style, &l, &glyphs, px, &mut tmp);
+    fx.draw(&mut rgba, (w, h), &mut tmp);
     if let Some(bg) = style.background.as_deref().and_then(parse_color) {
-        let r = px * 0.22;
-        let (x0, y0) = (pad - bg_pad, pad - bg_pad);
-        let (x1, y1) = (pad + text_w + bg_pad, pad + text_h + bg_pad);
-        for y in 0..h {
-            for x in 0..w {
-                let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let qx = (x0 + r - fx).max(fx - (x1 - r)).max(0.0);
-                let qy = (y0 + r - fy).max(fy - (y1 - r)).max(0.0);
-                let inside_box = fx > x0 - 1.0 && fx < x1 + 1.0 && fy > y0 - 1.0 && fy < y1 + 1.0;
-                if !inside_box {
-                    continue;
-                }
-                let d = (qx * qx + qy * qy).sqrt() - r;
-                let edge = (fx - x0).min(x1 - fx).min(fy - y0).min(y1 - fy);
-                let ba = (0.5 - d).clamp(0.0, 1.0).min((edge + 0.5).clamp(0.0, 1.0)) * bg[3];
-                let i = y * w + x;
-                let top_a = rgba[i * 4 + 3];
-                for k in 0..3 {
-                    rgba[i * 4 + k] += bg[k] * ba * (1.0 - top_a);
-                }
-                rgba[i * 4 + 3] = top_a + ba * (1.0 - top_a);
-            }
-        }
+        let (pad, grow) = (l.pad, l.bg_pad);
+        let rect = [
+            pad - grow,
+            pad - grow,
+            pad + l.text_w + grow,
+            pad + l.text_h + grow,
+        ];
+        draw_box(&mut rgba, (w, h), bg, rect, px * 0.22);
     }
     TextImage {
         width: w as u32,
@@ -394,69 +452,4 @@ pub fn rasterize(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn outline_grows_text() {
-        let mut fonts = Fonts::default();
-        let (font, found) = fonts.get("Anton", Path::new("."));
-        assert!(found);
-        let mut s = TextStyle::new("Hello world");
-        let plain = rasterize(&s, &font, 1.0, 1000.0, 0.0, &[]);
-        s.outline = Some("#000000".into());
-        s.outline_width = 8.0;
-        let out = rasterize(&s, &font, 1.0, 1000.0, 0.0, &[]);
-        assert!(out.width >= plain.width + 16);
-        let opaque = |img: &TextImage| img.rgba.chunks(4).filter(|p| p[3] > 128).count();
-        assert!(opaque(&out) > opaque(&plain));
-    }
-
-    #[test]
-    fn typewriter_and_karaoke_change_the_image() {
-        use fw_core::{TextAnim, TextMotion};
-        let mut fonts = Fonts::default();
-        let (font, _) = fonts.get("Anton", Path::new("."));
-        let mut s = TextStyle::new("ONE TWO");
-        s.outline = Some("#000000".into());
-        s.outline_width = 6.0;
-        let opaque = |img: &TextImage| img.rgba.chunks(4).filter(|p| p[3] > 128).count();
-        let yellow = |img: &TextImage| {
-            img.rgba
-                .chunks(4)
-                .filter(|p| p[3] > 200 && p[0] > 200 && p[1] > 150 && p[2] < 80)
-                .count()
-        };
-        let full = rasterize(&s, &font, 1.0, 1000.0, 0.0, &[]);
-        s.anim = Some(TextAnim {
-            style: TextMotion::Typewriter,
-            per: 0.1,
-            times: vec![],
-            highlight: Some("#ffd400".into()),
-        });
-        let half = rasterize(&s, &font, 1.0, 1000.0, 0.0, &glyph_looks(&s, 0.25, 1.0));
-        assert_eq!(glyph_looks(&s, 0.25, 1.0).len(), 6);
-        assert!(
-            opaque(&half) * 3 < opaque(&full) * 2,
-            "typewriter hides letters"
-        );
-        assert!(opaque(&half) > 0);
-        s.anim.as_mut().unwrap().style = TextMotion::Karaoke;
-        let k = rasterize(&s, &font, 1.0, 1000.0, 0.0, &glyph_looks(&s, 0.1, 1.0));
-        assert!(yellow(&k) > 50, "spoken word is yellow");
-        assert_eq!(yellow(&full), 0);
-    }
-
-    #[test]
-    fn wraps_long_text() {
-        let mut fonts = Fonts::default();
-        let (font, _) = fonts.get("Poppins", Path::new("."));
-        let s = TextStyle {
-            size: 60.0,
-            ..TextStyle::new("one two three four five six seven")
-        };
-        let img = rasterize(&s, &font, 1.0, 300.0, 0.0, &[]);
-        assert!(img.width <= 300 + 10);
-        assert!(img.height > 60 * 2);
-    }
-}
+mod tests;

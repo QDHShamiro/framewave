@@ -37,7 +37,8 @@ pub struct CaptionStyle {
     #[serde(default)]
     pub background: Option<String>,
     /// Word timing animation synced to speech: karaoke (spoken word lights
-    /// up), highlight, pop, words, rise or typewriter. None by default.
+    /// up), highlight, pop, words, rise, typewriter, blur_in, reveal, wave,
+    /// glitch or bounce. None by default.
     #[serde(default)]
     pub words: Option<TextMotion>,
     /// Colour of the spoken word (karaoke, highlight).
