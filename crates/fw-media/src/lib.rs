@@ -5,6 +5,7 @@
 pub mod audio;
 pub mod decode;
 pub mod encode;
+pub mod fetch;
 pub mod html;
 pub mod probe;
 pub mod proc;

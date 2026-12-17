@@ -14,7 +14,7 @@ Work loop:
    - `silence`: cut pauses.
    - `transcribe`, then `cut-words`: edit by text. Use `--phrase "..."`, `--words 12-15` or `--fillers`.
    - `captions`: burn in captions. `--words karaoke` lights up each word as it is spoken.
-   - `reframe`: make it vertical.
+   - `reframe`: make it vertical. After `setup face` (once) it keeps faces in the crop; `face` shows where the faces are.
    - `beats` and `beatcut`: cut to music.
    - `look --style clean|full|velocity|montage|cine`: beat-synced looks. `velocity` cuts every two beats with fast-in speed curves, `montage` punches every beat with whip cuts, `cine` is a dark grade with grain.
    - `social`: all of the above in one step.

@@ -15,3 +15,4 @@ rustfft.workspace = true
 tempfile.workspace = true
 fw-core.workspace = true
 fw-media.workspace = true
+fw-vision.workspace = true

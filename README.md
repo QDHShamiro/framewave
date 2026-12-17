@@ -22,7 +22,8 @@ framewave render clip.fw.json -o clip.mp4
   - cut pauses (`silence`)
   - edit by text (`transcribe`, then `cut-words`, including filler words)
   - burn-in captions (`captions`), with karaoke words synced to the speech (`--words karaoke`)
-  - auto vertical (`reframe`)
+  - auto vertical (`reframe`) that keeps faces whole in the crop
+  - face tracking on your PC (`face`), no cloud and no Python
   - beat detection and cutting to music (`beats`, `beatcut`)
   - a social-media look synced to the beat (`look`): `clean`, `full`, `velocity` (pieces of two beats that shoot in fast and land on normal speed), `montage` (punch on every beat, whip cuts, speed curves, shake on drops) or `cine` (calm hard cuts, dark contrast grade, grain)
   - everything in one step (`social`)
@@ -48,6 +49,15 @@ framewave doctor     # checks ffmpeg, encoders, GPU, whisper, plugins
 ```
 
 Captions and text-based editing also need a whisper command. That can be [openai-whisper](https://github.com/openai/whisper) (`pip install openai-whisper`, then `whisper` is on `PATH`), or any command with the same flags (`<media> --model <m> --word_timestamps True --output_format json --output_dir <dir>`), set through `FRAMEWAVE_WHISPER`, e.g. a whisper.cpp wrapper script.
+
+Face tracking needs the YuNet face model once:
+
+```sh
+framewave setup face     # downloads 230 KB (MIT) to ~/.framewave/models and checks its SHA-256
+framewave setup list     # shows what is installed
+```
+
+The model runs on the CPU inside Framewave (tract), with no Python and no cloud. `FRAMEWAVE_HOME` moves `~/.framewave`. Then `face clip.fw.json` lists the faces per clip (count, main face, share of samples with a face; cached in `.framewave/faces`), and `reframe` aims the crop at the main face, with headroom, wherever there is one. `reframe --faces on` fails without the model, `--faces off` only follows motion and detail, and the default `auto` uses faces when the model is installed.
 
 ## Speed
 
@@ -92,7 +102,7 @@ claude mcp add framewave -- framewave mcp          # Claude Code
 codex mcp add framewave -- framewave mcp           # Codex
 ```
 
-Every tool tells the client whether it only reads, and none of them go online. Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
+Every tool tells the client whether it only reads, and only `setup` goes online (it downloads a checked model). Project edits count as safe because each one can be undone. For `codex exec` (no one there to approve), let Codex run the tools without asking:
 
 ```toml
 # ~/.codex/config.toml
@@ -117,8 +127,8 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
 | Edit | `add`, `text`, `shape`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
-| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `beatcut`, `reframe`, `look`, `social` |
-| Plugins | `plugins`, `plugin-new`, `plugin-check`, `doctor` |
+| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `beatcut`, `reframe`, `face`, `look`, `social` |
+| Plugins & setup | `plugins`, `plugin-new`, `plugin-check`, `doctor`, `setup` |
 
 `framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.
 
@@ -162,7 +172,8 @@ See [docs/plugins.md](docs/plugins.md).
 | `fw-media` | FFmpeg decode/encode/probe, audio, proxies |
 | `fw-plugins` | Plugin loading and shader checks (naga) |
 | `fw-render` | GPU compositor, text, export |
-| `fw-ai` | Silence, beats, transcript, captions, reframe, looks |
+| `fw-ai` | Silence, beats, transcript, captions, reframe, face tracks, looks |
+| `fw-vision` | Face detection on the CPU (YuNet through tract), model download and checks |
 | `framewave` | CLI and MCP server (also a library: the tool table) |
 | `framewave-app` | Desktop app (Tauri 2): preview frame server, audio clock, file watcher |
 | `app/` | Desktop app UI (Svelte 5 + Vite) |
@@ -170,3 +181,5 @@ See [docs/plugins.md](docs/plugins.md).
 ## License
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice. Bundled fonts are under the SIL Open Font License (see `assets/fonts`).
+
+The face model is not bundled: `framewave setup face` downloads it on request and saves its licence next to it. It is YuNet from the OpenCV Zoo, (c) 2020 Shiqi Yu, under MIT. It was trained on WIDER FACE (dataset licence CC BY-NC-ND 4.0); the weights are published under MIT. Details and checksum: [licences/yunet.md](licences/yunet.md).
