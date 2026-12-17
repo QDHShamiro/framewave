@@ -257,6 +257,9 @@
   .kind.text {
     background: var(--clip-text);
   }
+  .kind.shape {
+    background: var(--clip-shape);
+  }
   .kind.color {
     background: var(--clip-color);
   }

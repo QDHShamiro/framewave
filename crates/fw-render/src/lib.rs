@@ -9,6 +9,7 @@ pub mod media;
 pub mod pipes;
 pub mod render;
 pub mod shaders;
+pub mod shape;
 pub mod shutter;
 pub mod text;
 

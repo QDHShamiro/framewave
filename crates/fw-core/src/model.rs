@@ -635,10 +635,29 @@ impl Project {
             .map_err(|e| anyhow::anyhow!("{} is not a valid project: {e}", path.display()))
     }
 
-    /// Writes atomically (temp file + rename) so a crash never leaves half a project.
+    /// The JSON [`Project::save`] writes. Fails when it would not load back:
+    /// JSON has no NaN or infinity, so such a number would turn into null
+    /// and break the file.
+    pub fn to_file_json(&self) -> anyhow::Result<String> {
+        let json = self.to_json();
+        if let Err(e) = Self::from_json(&json) {
+            anyhow::bail!(
+                "not saved: the project would not load back ({e}). Usually a number is NaN or infinite, which a project file cannot hold: use finite numbers"
+            );
+        }
+        Ok(json)
+    }
+
+    /// Writes atomically (temp file + rename) so a crash never leaves half a
+    /// project; refuses a project that would not load back.
     pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        Self::write_file(path, &self.to_file_json()?)
+    }
+
+    /// Writes JSON from [`Project::to_file_json`] atomically.
+    pub fn write_file(path: &std::path::Path, json: &str) -> anyhow::Result<()> {
         let tmp = path.with_extension("fw.json.tmp");
-        std::fs::write(&tmp, self.to_json())?;
+        std::fs::write(&tmp, json)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     }

@@ -140,12 +140,20 @@ impl Gpu {
 
 type Key = (u32, u32, wgpu::TextureFormat);
 
+/// Frames a texture size may go unused before its spare textures are freed.
+pub const IDLE_FRAMES: u64 = 60;
+
 /// Reuses textures between frames. Everything taken during a frame goes back
-/// to the free list with [`TexPool::end_frame`].
+/// to the free list with [`TexPool::end_frame`]. A size keeps as many
+/// textures as it ever needed at once, so a steady scene allocates nothing,
+/// however many layers or sizes it has. Sizes nobody asked for in
+/// [`IDLE_FRAMES`] frames are freed.
 #[derive(Default)]
 pub struct TexPool {
-    free: HashMap<Key, Vec<wgpu::Texture>>,
+    /// Spare textures per size, with the last frame that used the size.
+    free: HashMap<Key, (u64, Vec<wgpu::Texture>)>,
     used: Vec<(Key, wgpu::Texture)>,
+    frame: u64,
 }
 
 impl TexPool {
@@ -160,23 +168,21 @@ impl TexPool {
         let tex = self
             .free
             .get_mut(&key)
-            .and_then(Vec::pop)
+            .and_then(|(_, spare)| spare.pop())
             .unwrap_or_else(|| gpu.texture(key.0, key.1, format));
         self.used.push((key, tex.clone()));
         tex
     }
 
     pub fn end_frame(&mut self) {
+        self.frame += 1;
         for (k, t) in self.used.drain(..) {
-            self.free.entry(k).or_default().push(t);
+            let (seen, spare) = self.free.entry(k).or_default();
+            *seen = self.frame;
+            spare.push(t);
         }
-        // Drop sizes nobody asked for in a while: keep at most 6 per size.
-        for v in self.free.values_mut() {
-            v.truncate(6);
-        }
-        if self.free.len() > 24 {
-            self.free.clear();
-        }
+        let now = self.frame;
+        self.free.retain(|_, (seen, _)| now - *seen < IDLE_FRAMES);
     }
 }
 
