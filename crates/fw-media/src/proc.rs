@@ -4,11 +4,24 @@ use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
-/// Path of the ffmpeg binary: `FRAMEWAVE_FFMPEG`, else `ffmpeg` from PATH.
+/// Path of the ffmpeg binary: `FRAMEWAVE_FFMPEG`, else an ffmpeg next to the
+/// running program (so it can ship in the same folder), else `ffmpeg` from PATH.
 pub fn ffmpeg_path() -> PathBuf {
-    std::env::var_os("FRAMEWAVE_FFMPEG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "ffmpeg".into())
+    if let Some(p) = std::env::var_os("FRAMEWAVE_FFMPEG") {
+        return p.into();
+    }
+    beside_exe(if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    })
+    .unwrap_or_else(|| "ffmpeg".into())
+}
+
+/// `name` in the folder of the running program, if it is there.
+fn beside_exe(name: &str) -> Option<PathBuf> {
+    let p = std::env::current_exe().ok()?.parent()?.join(name);
+    p.is_file().then_some(p)
 }
 
 pub fn ffprobe_path() -> PathBuf {
