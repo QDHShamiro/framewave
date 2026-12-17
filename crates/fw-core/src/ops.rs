@@ -478,7 +478,10 @@ fn shift_keys(c: &mut Clip, dt: f64) {
     shift(&mut c.transform.y);
     shift(&mut c.transform.scale);
     shift(&mut c.transform.rotation);
+    shift(&mut c.transform.anchor_x);
+    shift(&mut c.transform.anchor_y);
     shift(&mut c.transform.opacity);
+    shift(&mut c.transform.shake);
     for e in &mut c.effects {
         for v in e.params.values_mut() {
             shift(v);
@@ -649,6 +652,9 @@ fn anim_at_path<'a>(c: &'a mut Clip, path: &str) -> Result<&'a mut Anim> {
         ["transform", "scale"] | ["scale"] => &mut c.transform.scale,
         ["transform", "rotation"] | ["rotation"] => &mut c.transform.rotation,
         ["transform", "opacity"] | ["opacity"] => &mut c.transform.opacity,
+        ["transform", "anchor_x"] | ["anchor_x"] => &mut c.transform.anchor_x,
+        ["transform", "anchor_y"] | ["anchor_y"] => &mut c.transform.anchor_y,
+        ["transform", "shake"] | ["shake"] => &mut c.transform.shake,
         ["effects", idx, param] | ["effects", idx, "params", param] => {
             let i: usize = idx
                 .parse()
@@ -662,7 +668,7 @@ fn anim_at_path<'a>(c: &'a mut Clip, path: &str) -> Result<&'a mut Anim> {
                 .or_insert(Anim::Const(0.0))
         }
         _ => bail!(
-            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity or effects.N.param)"
+            "{path} cannot be animated (use speed, volume, transform.x/y/scale/rotation/opacity/anchor_x/anchor_y/shake or effects.N.param)"
         ),
     })
 }
@@ -785,6 +791,83 @@ mod tests {
         assert_eq!(c.transform.fit, crate::model::Fit::Cover);
         assert!((c.transform.scale.at(0.5) - 1.2).abs() < 1e-9);
         assert!((c.transform.scale.at(0.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn anchor_and_shake_take_keys_and_survive_a_split() {
+        let mut p = proj();
+        let key = |path: &str, t: f64, v: f64| Op::Keyframe {
+            clip: "c1".into(),
+            path: path.into(),
+            t,
+            v,
+            ease: Ease::Out,
+        };
+        let ops = [
+            key("transform.anchor_x", 2.0, 0.9),
+            key("anchor_y", 2.0, 0.2),
+            key("transform.shake", 2.0, 0.015),
+            key("transform.shake", 2.5, 0.0),
+            Op::Set {
+                clip: "c1".into(),
+                path: "transform.shake_speed".into(),
+                value: serde_json::json!(8),
+            },
+        ];
+        apply_all(&mut p, &ops).unwrap();
+        let tr = &p.clip("c1").unwrap().transform;
+        assert_eq!(tr.anchor_x.at(0.0), 0.5, "starts from the default");
+        assert_eq!((tr.anchor_x.at(2.0), tr.anchor_y.at(2.0)), (0.9, 0.2));
+        assert_eq!(tr.shake.at(2.0), 0.015);
+        assert_eq!(tr.shake_speed, 8.0);
+        let right = split(&mut p, "c1", 1.0).unwrap().unwrap();
+        let tr = &p.clip(&right).unwrap().transform;
+        assert_eq!(tr.shake.at(1.0), 0.015, "keys move with the split");
+        assert_eq!(tr.anchor_x.at(1.0), 0.9);
+        let e = apply(&mut p, &key("transform.anchor_z", 0.0, 1.0)).unwrap_err();
+        assert!(e.to_string().contains("anchor_x"), "{e}");
+    }
+
+    #[test]
+    fn a_split_inside_a_punch_keeps_its_anchor_and_decay() {
+        use crate::anim::Key;
+        let mut p = proj();
+        let keys = |k: &[(f64, f64, Ease)]| {
+            let k: Vec<_> = k.iter().map(|&(t, v, ease)| Key { t, v, ease }).collect();
+            Anim::Keys(k)
+        };
+        let c = p.clip_mut("c1").unwrap();
+        let hold = Ease::Hold;
+        c.transform.anchor_x = keys(&[(0.0, 0.5, hold), (0.98, 0.8, hold), (1.3, 0.5, hold)]);
+        c.transform.scale = keys(&[
+            (0.0, 1.0, Ease::Linear),
+            (0.98, 1.0, Ease::Linear),
+            (1.0, 1.1, Ease::Out),
+            (1.3, 1.0, Ease::Linear),
+        ]);
+        let before = c.transform.clone();
+        let right = split(&mut p, "c1", 1.1).unwrap().unwrap();
+        let after = &p.clip(&right).unwrap().transform;
+        // Off the key times, where the anchor jumps.
+        for i in 0..30 {
+            let t = f64::from(i) / 100.0 + 0.005;
+            let pair = |a: &Anim, b: &Anim| (a.at(t), b.at(t + 1.1));
+            let (got, want) = pair(&after.anchor_x, &before.anchor_x);
+            assert!((got - want).abs() < 1e-9, "anchor at {t}: {got} vs {want}");
+            let (got, want) = pair(&after.scale, &before.scale);
+            assert!((got - want).abs() < 1e-9, "scale at {t}: {got} vs {want}");
+        }
+    }
+
+    #[test]
+    fn default_anchor_and_shake_stay_out_of_the_file() {
+        let p = proj();
+        let json = p.to_json();
+        for field in ["anchor", "shake"] {
+            assert!(!json.contains(field), "{field} in {json}");
+        }
+        let again = Project::from_json(&json).unwrap();
+        assert_eq!(again.to_json(), json, "saves byte for byte the same");
     }
 
     #[test]

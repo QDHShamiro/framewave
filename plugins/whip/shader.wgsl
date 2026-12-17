@@ -9,7 +9,7 @@ fn smear(uv: vec2<f32>, dir: vec2<f32>, amount: f32, use_b: bool) -> vec4<f32> {
     var acc = vec4<f32>(0.0);
     for (var i = 0; i < 16; i = i + 1) {
         let k = f32(i) / 15.0 - 0.5;
-        let p = fract(uv + dir * k * amount);
+        let p = fw_mirror(uv + dir * k * amount);
         if (use_b) {
             acc = acc + sample_b(p);
         } else {

@@ -17,7 +17,21 @@ export interface Clip {
   in?: number;
   speed?: Anim;
   volume?: Anim;
-  transform?: { opacity?: Anim; scale?: Anim; x?: Anim; y?: Anim; rotation?: Anim; fit?: string };
+  transform?: {
+    opacity?: Anim;
+    scale?: Anim;
+    x?: Anim;
+    y?: Anim;
+    rotation?: Anim;
+    fit?: string;
+    /** Point that scale and rotation turn around, 0..1 across the picture (0.5 = centre). */
+    anchor_x?: Anim;
+    anchor_y?: Anim;
+    /** Camera shake as a share of the frame width; speed in Hz, tilt in degrees. */
+    shake?: Anim;
+    shake_speed?: number;
+    shake_rotation?: number;
+  };
   effects?: EffectRef[];
   transition?: { plugin: string; duration: number };
   muted?: boolean;

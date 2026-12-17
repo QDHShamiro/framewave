@@ -596,8 +596,11 @@ pub fn cut(a: CutArgs) -> Result<Value> {
 }
 
 /// Set any clip field by dotted path: `transform.scale`, `transform.fit`
-/// (contain/cover/stretch/none), `speed`, `volume`, `text.content`,
-/// `text.color`, `fade_in`, `muted`, `blend`, ...
+/// (contain/cover/stretch/none), `transform.anchor_x`/`anchor_y` (0..1,
+/// the point scale and rotation turn around), `transform.shake`,
+/// `transform.shake_speed` (Hz), `transform.shake_rotation` (degrees),
+/// `speed`, `volume`, `text.content`, `text.color`, `fade_in`, `muted`,
+/// `blend`, ...
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct SetArgs {
     /// Project file (`*.fw.json`).
@@ -625,7 +628,10 @@ pub fn set(a: SetArgs) -> Result<Value> {
 
 /// Add or replace a keyframe on an animatable field (`transform.x`,
 /// `transform.y`, `transform.scale`, `transform.rotation`,
-/// `transform.opacity`, `speed`, `volume`, `effects.0.<param>`).
+/// `transform.opacity`, `transform.anchor_x`, `transform.anchor_y`,
+/// `transform.shake`, `speed`, `volume`, `effects.0.<param>`). The anchor
+/// is the point scale and rotation turn around (0..1 across the clip, 0.5 =
+/// centre); shake is camera shake as a fraction of the canvas width.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct KeyframeArgs {
     /// Project file (`*.fw.json`).

@@ -9,5 +9,5 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
     c.x = c.x * asp;
     c = vec2<f32>(c.x * cos(ang) - c.y * sin(ang), c.x * sin(ang) + c.y * cos(ang));
     c.x = c.x / asp;
-    return sample(c / zoom + vec2<f32>(0.5) + off);
+    return sample(fw_mirror(c / zoom + vec2<f32>(0.5) + off));
 }

@@ -1250,6 +1250,7 @@ dependencies = [
  "anyhow",
  "fw-core",
  "fw-media",
+ "fw-plugins",
  "rustfft",
  "schemars 1.2.3",
  "serde",

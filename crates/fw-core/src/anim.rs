@@ -97,7 +97,9 @@ impl Anim {
         }
     }
 
-    /// Shift all key times by `dt` (used when a clip is split).
+    /// Shift all key times by `dt` (used when a clip is split). Keys cut off
+    /// the front leave a key at 0 with the ease of the segment that was cut,
+    /// so a linear, hold or out segment goes on exactly as before.
     pub fn shifted(&self, dt: f64) -> Anim {
         match self {
             Anim::Const(v) => Anim::Const(*v),
@@ -112,13 +114,18 @@ impl Anim {
                     .collect();
                 if dt < 0.0 {
                     let v0 = self.at(-dt);
+                    let ease = keys
+                        .iter()
+                        .rev()
+                        .find(|k| k.t <= -dt)
+                        .map_or(Ease::Linear, |k| k.ease);
                     out.retain(|k| k.t > 0.0);
                     out.insert(
                         0,
                         Key {
                             t: 0.0,
                             v: v0,
-                            ease: Ease::Linear,
+                            ease,
                         },
                     );
                 }
@@ -250,6 +257,23 @@ mod tests {
         let s = a.shifted(-1.0);
         assert!((s.at(0.0) - 1.0).abs() < 1e-9);
         assert!((s.at(3.0) - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn shift_keeps_the_ease_of_the_cut_segment() {
+        for ease in [Ease::Linear, Ease::Hold, Ease::Out] {
+            let key = |t, v| Key { t, v, ease };
+            let a = Anim::Keys(vec![key(0.0, 0.5), key(1.0, 0.8), key(1.3, 0.5)]);
+            for cut in [1.0, 1.1] {
+                let s = a.shifted(-cut);
+                // Off the key times, where a hold jumps.
+                for i in 0..50 {
+                    let t = f64::from(i) / 100.0 + 0.005;
+                    let (got, want) = (s.at(t), a.at(t + cut));
+                    assert!((got - want).abs() < 1e-9, "{ease:?} cut {cut} at {t}");
+                }
+            }
+        }
     }
 
     #[test]

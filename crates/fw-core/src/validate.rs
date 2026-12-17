@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::model::{ClipKind, Project, TrackKind};
+use crate::anim::Anim;
+use crate::model::{Clip, ClipKind, Project, TrackKind};
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 pub struct Issue {
@@ -114,6 +115,9 @@ pub fn validate(p: &Project) -> Vec<Issue> {
             if c.speed.max_value() <= 0.0 && !c.speed.is_animated() {
                 err(cid, format!("clip {} speed must be > 0", c.id));
             }
+            for m in transform_problems(c) {
+                err(cid, m);
+            }
         }
     }
     for t in &p.tracks {
@@ -134,6 +138,51 @@ pub fn validate(p: &Project) -> Vec<Issue> {
         }
     }
     out
+}
+
+/// Anchor and shake values the renderer cannot use, as fix-it messages.
+fn transform_problems(c: &Clip) -> Vec<String> {
+    let tr = &c.transform;
+    let speed = Anim::Const(tr.shake_speed);
+    let tilt = Anim::Const(tr.shake_rotation);
+    let checks = [
+        (
+            "anchor_x",
+            &tr.anchor_x,
+            -1.0,
+            2.0,
+            "0..1 spans the picture",
+        ),
+        (
+            "anchor_y",
+            &tr.anchor_y,
+            -1.0,
+            2.0,
+            "0..1 spans the picture",
+        ),
+        ("shake", &tr.shake, 0.0, 0.2, "0.015 is a clean hit"),
+        ("shake_speed", &speed, 0.0, 60.0, "wobbles per second"),
+        ("shake_rotation", &tilt, 0.0, 20.0, "degrees"),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(name, a, lo, hi, hint)| {
+            let v = outside(a, lo, hi)?;
+            Some(format!(
+                "clip {} transform.{name} is {v}; use a number from {lo} to {hi} ({hint})",
+                c.id
+            ))
+        })
+        .collect()
+}
+
+/// The first value of `a` that is not a finite number in `lo..=hi`.
+fn outside(a: &Anim, lo: f64, hi: f64) -> Option<f64> {
+    let bad = |v: f64| !(v.is_finite() && (lo..=hi).contains(&v));
+    match a {
+        Anim::Const(v) => bad(*v).then_some(*v),
+        Anim::Keys(keys) => keys.iter().map(|k| k.v).find(|&v| bad(v)),
+    }
 }
 
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` to straight RGBA in 0..1.
@@ -162,7 +211,6 @@ pub fn parse_color(s: &str) -> Option<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Clip;
 
     #[test]
     fn finds_problems() {
@@ -174,6 +222,28 @@ mod tests {
         let issues = validate(&p);
         assert!(issues.iter().any(|i| i.message.contains("duration")));
         assert!(issues.iter().any(|i| i.message.contains("exactly one")));
+    }
+
+    #[test]
+    fn anchor_and_shake_must_be_in_range() {
+        let mut p = Project::default();
+        let mut c = Clip::media("a.mp4", 0.0, 1.0);
+        c.id = "c1".into();
+        p.tracks[0].clips.push(c.clone());
+        assert!(validate(&p).is_empty());
+        c.transform.anchor_x = Anim::Const(1.5);
+        c.transform.anchor_y = Anim::Const(-0.5);
+        p.tracks[0].clips[0] = c.clone();
+        assert!(validate(&p).is_empty(), "a bit outside the picture is fine");
+        c.transform.anchor_y = Anim::Const(3.0);
+        c.transform.shake = Anim::Const(0.5);
+        c.transform.shake_speed = -1.0;
+        p.tracks[0].clips[0] = c;
+        let msgs: Vec<String> = validate(&p).into_iter().map(|i| i.message).collect();
+        assert_eq!(msgs.len(), 3, "{msgs:?}");
+        assert!(msgs[0].contains("anchor_y is 3; use a number from -1 to 2"));
+        assert!(msgs[1].contains("shake is 0.5"));
+        assert!(msgs[2].contains("shake_speed is -1"));
     }
 
     #[test]

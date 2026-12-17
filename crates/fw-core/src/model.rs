@@ -356,12 +356,29 @@ pub struct Transform {
     pub scale: Anim,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: Anim,
+    /// Point that stays put while the clip scales and turns, 0..1 across
+    /// the fitted picture (the same coordinates as `crop`). 0.5 = centre.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub anchor_x: Anim,
+    /// Like `anchor_x`, 0 = top, 1 = bottom.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub anchor_y: Anim,
     #[serde(default = "Anim::one", skip_serializing_if = "is_one")]
     pub opacity: Anim,
     #[serde(default, skip_serializing_if = "is_no_crop")]
     pub crop: [f64; 4],
     #[serde(default, skip_serializing_if = "is_contain")]
     pub fit: Fit,
+    /// Camera shake strength as a fraction of the canvas width (0.015 =
+    /// clean hit, 0.03 = loud). Key it as a short spike on a hit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shake: Anim,
+    /// Shake wobbles per second.
+    #[serde(default = "shake_speed", skip_serializing_if = "is_shake_speed")]
+    pub shake_speed: f64,
+    /// Largest shake tilt in degrees at `shake` 0.02.
+    #[serde(default = "shake_rotation", skip_serializing_if = "is_shake_rotation")]
+    pub shake_rotation: f64,
 }
 
 fn is_no_crop(c: &[f64; 4]) -> bool {
@@ -369,6 +386,24 @@ fn is_no_crop(c: &[f64; 4]) -> bool {
 }
 fn is_contain(f: &Fit) -> bool {
     *f == Fit::Contain
+}
+fn half() -> Anim {
+    Anim::Const(0.5)
+}
+fn is_half(a: &Anim) -> bool {
+    a.is_const(0.5)
+}
+fn shake_speed() -> f64 {
+    12.0
+}
+fn is_shake_speed(v: &f64) -> bool {
+    *v == shake_speed()
+}
+fn shake_rotation() -> f64 {
+    1.0
+}
+fn is_shake_rotation(v: &f64) -> bool {
+    *v == shake_rotation()
 }
 
 impl Default for Transform {
@@ -378,9 +413,14 @@ impl Default for Transform {
             y: Anim::Const(0.0),
             scale: Anim::one(),
             rotation: Anim::Const(0.0),
+            anchor_x: half(),
+            anchor_y: half(),
             opacity: Anim::one(),
             crop: [0.0; 4],
             fit: Fit::Contain,
+            shake: Anim::Const(0.0),
+            shake_speed: shake_speed(),
+            shake_rotation: shake_rotation(),
         }
     }
 }

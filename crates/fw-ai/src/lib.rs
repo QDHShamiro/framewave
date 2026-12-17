@@ -5,6 +5,7 @@
 //! Everything runs offline on this PC.
 
 pub mod beats;
+pub mod camera;
 pub mod captions;
 pub mod looks;
 pub mod reframe;
