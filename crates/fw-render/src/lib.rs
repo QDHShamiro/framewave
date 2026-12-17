@@ -2,13 +2,18 @@
 //! plugins, composites layers and feeds the encoder. Headless, so the same
 //! code serves the desktop preview, the CLI and AI agents.
 
+pub mod beat;
+mod blur;
 mod edt;
 pub mod export;
 pub mod gpu;
+mod lru;
 pub mod media;
 pub mod pipes;
 pub mod render;
 pub mod shaders;
+pub mod shake;
+pub mod shape;
 pub mod shutter;
 pub mod text;
 

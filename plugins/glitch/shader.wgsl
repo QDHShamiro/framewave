@@ -8,8 +8,8 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
     }
     let split = 0.012 * p_amount();
     let u = uv + vec2<f32>(shift, 0.0);
-    let r = sample(u + vec2<f32>(split, 0.0));
-    let g = sample(u);
-    let b = sample(u - vec2<f32>(split, 0.0));
+    let r = sample(fw_mirror(u + vec2<f32>(split, 0.0)));
+    let g = sample(fw_mirror(u));
+    let b = sample(fw_mirror(u - vec2<f32>(split, 0.0)));
     return vec4<f32>(r.r, g.g, b.b, max(max(r.a, g.a), b.a));
 }

@@ -171,8 +171,8 @@ struct Fw {
     progress: f32,       // 0..1 through the clip or transition
     duration: f32,       // clip or transition length in seconds
     seed: f32,           // stable random number per clip
-    beat: f32,           // 0..1 phase of the current beat when the project has beats, else 0
-    pad0: f32,
+    beat: f32,           // 0..1 from one "beat"/"downbeat" marker to the next, else 0
+    bar: f32,            // 0..1 from one "downbeat" marker to the next, else 0
 };
 @group(0) @binding(0) var<uniform> fw: Fw;
 @group(0) @binding(1) var<uniform> fw_params: array<vec4<f32>, 4>;
@@ -193,6 +193,12 @@ fn noise11(x: f32) -> f32 {
 }
 fn luma(c: vec3<f32>) -> f32 { return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)); }
 fn px() -> vec2<f32> { return 1.0 / fw.size; }
+// Folds a uv that left 0..1 back in like a mirror, so pushed samples show
+// the picture reflected instead of wrapped round or smeared at the edge.
+fn fw_mirror(uv: vec2<f32>) -> vec2<f32> {
+    let m = uv - 2.0 * floor(uv * 0.5);
+    return vec2<f32>(1.0) - abs(vec2<f32>(1.0) - m);
+}
 
 struct FwVOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn fw_vs(@builtin(vertex_index) i: u32) -> FwVOut {

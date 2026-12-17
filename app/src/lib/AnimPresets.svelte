@@ -10,7 +10,9 @@
     "spin", "drop", "rise", "blur", "swing", "wipe_right", "wipe_left", "wipe_up", "wipe_down",
   ];
   const LOOPS = ["pulse", "heartbeat", "float", "swing", "wiggle", "shake", "flicker", "spin"];
-  const TEXTS = ["typewriter", "words", "pop", "rise", "karaoke", "highlight"];
+  const TEXTS = [
+    "typewriter", "words", "pop", "rise", "karaoke", "highlight", "blur_in", "reveal", "wave", "glitch", "bounce",
+  ];
 
   let tab = $state<Tab>("in");
   const isText = $derived(!!clip.text);
@@ -235,6 +237,11 @@
   .tile:hover .t-rise, .tile.on .t-rise { animation-name: rise; }
   .tile:hover .t-karaoke, .tile.on .t-karaoke { animation-name: kara; animation-timing-function: steps(1); }
   .tile:hover .t-highlight, .tile.on .t-highlight { animation-name: kara; }
+  .tile:hover .t-blur_in, .tile.on .t-blur_in { animation-name: blur-in; animation-timing-function: ease-out; }
+  .tile:hover .t-reveal, .tile.on .t-reveal { animation-name: reveal; animation-timing-function: cubic-bezier(.16,1,.3,1); }
+  .tile:hover .t-wave, .tile.on .t-wave { animation-name: wave; animation-timing-function: ease-in-out; }
+  .tile:hover .t-glitch, .tile.on .t-glitch { animation-name: glitch; animation-timing-function: steps(1); }
+  .tile:hover .t-bounce, .tile.on .t-bounce { animation-name: bounce; }
 
   @keyframes fade { from { opacity: 0; } 60%, to { opacity: 1; } }
   @keyframes pop { from { transform: scale(0.3); opacity: 0; } 50%, to { transform: scale(1); opacity: 1; } }
@@ -264,4 +271,14 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   @keyframes type { from { clip-path: inset(0 100% 0 0); } 80%, to { clip-path: inset(0); } }
   @keyframes kara { from { color: var(--text); } 50%, to { color: #ffd400; } }
+  @keyframes blur-in { from { filter: blur(4px); opacity: 0; transform: scale(1.15); } 50%, to { filter: none; opacity: 1; transform: none; } }
+  /* The clip shrinks as fast as the text rises, so it shows only inside its line. */
+  @keyframes reveal { from { transform: translateY(100%); clip-path: inset(0 0 100% 0); } 60%, to { transform: none; clip-path: inset(0); } }
+  @keyframes wave { 25% { transform: translateY(-3px) skewX(-6deg); } 75% { transform: translateY(3px) skewX(6deg); } }
+  @keyframes glitch {
+    15% { transform: translateX(-2px); text-shadow: 2px 0 #f00, -2px 0 #00f; }
+    30% { transform: translateX(2px); text-shadow: -2px 0 #f00, 2px 0 #00f; opacity: 0.4; }
+    45%, to { transform: none; text-shadow: none; opacity: 1; }
+  }
+  @keyframes bounce { from { transform: translateY(-16px); opacity: 0; } 15% { opacity: 1; } 35% { transform: none; } 45% { transform: translateY(-5px); } 55% { transform: none; } 62% { transform: translateY(-2px); } 68%, to { transform: none; } }
 </style>

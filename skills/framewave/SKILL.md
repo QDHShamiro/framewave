@@ -26,7 +26,7 @@ Framewave edits a video through a project file (`*.fw.json`). Every tool runs as
 | Remove pauses | `silence` (try `--dry-run` first) |
 | Remove "um", "uh" or a sentence | `transcribe`, then `cut-words --fillers` / `--phrase "..."` |
 | Captions | `transcribe`, then `captions` |
-| Vertical / square version | `reframe --width 1080 --height 1920` |
+| Vertical / square version | `reframe --width 1080 --height 1920` (keeps faces in the crop after `setup face`) |
 | Montage cut to music | `beatcut edit.fw.json --music song.mp3 --sources a.mp4 b.mp4 [--look full]` |
 | Velocity / montage / cinematic edit | `look edit.fw.json --style velocity` (or `montage`, `cine`; needs music on the timeline) |
 | Speed ramp on one clip | `ramp edit.fw.json c3 bullet` (montage, hero, flash_in, jump_cut, ...; `none` resets) |
@@ -38,6 +38,7 @@ Framewave edits a video through a project file (`*.fw.json`). Every tool runs as
 | Music too loud under speech | `duck edit.fw.json` |
 | Loudness for TikTok/Reels or YouTube | `render edit.fw.json --loudness -10.5` (YouTube: `-14`); `loudness out.mp4` checks it |
 | Title or hook text | `text edit.fw.json "Wait for it" --at 0 --duration 2 --pop` |
+| Shape: ring, line, badge, star or progress pie | `shape edit.fw.json ellipse --w 300 --fill none --stroke "#ffcc00" --draw 1` (rect, line, star, polygon, pie; keyframe `shape.trim_end` and friends) |
 | Effect / transition | `plugins` to list them, then `effect <clip> <plugin> --param k=v` / `transition <clip> whip` |
 | Many precise edits | `apply` with a JSON list of ops (`schema ops`) |
 | A new effect | `plugin-new my_fx`, edit the shader, `plugin-check` |

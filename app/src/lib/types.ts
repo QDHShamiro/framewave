@@ -12,12 +12,27 @@ export interface Clip {
   duration: number;
   src?: string;
   text?: { content: string } & Record<string, unknown>;
+  shape?: { kind?: string } & Record<string, unknown>;
   color?: string;
   adjust?: boolean;
   in?: number;
   speed?: Anim;
   volume?: Anim;
-  transform?: { opacity?: Anim; scale?: Anim; x?: Anim; y?: Anim; rotation?: Anim; fit?: string };
+  transform?: {
+    opacity?: Anim;
+    scale?: Anim;
+    x?: Anim;
+    y?: Anim;
+    rotation?: Anim;
+    fit?: string;
+    /** Point that scale and rotation turn around, 0..1 across the picture (0.5 = centre). */
+    anchor_x?: Anim;
+    anchor_y?: Anim;
+    /** Camera shake as a share of the frame width; speed in Hz, tilt in degrees. */
+    shake?: Anim;
+    shake_speed?: number;
+    shake_rotation?: number;
+  };
   effects?: EffectRef[];
   transition?: { plugin: string; duration: number };
   muted?: boolean;
@@ -67,16 +82,18 @@ export interface PluginInfo {
   params?: { id: string; label?: string; default: number; min?: number; max?: number }[];
 }
 
-export function clipKind(c: Clip): "media" | "text" | "color" | "adjust" {
+export function clipKind(c: Clip): "media" | "text" | "shape" | "color" | "adjust" {
   if (c.text) return "text";
   if (c.color) return "color";
   if (c.adjust) return "adjust";
+  if (c.shape) return "shape";
   return "media";
 }
 
 export function clipLabel(c: Clip): string {
   if (c.name) return c.name;
   if (c.text) return c.text.content;
+  if (c.shape) return `shape ${c.shape.kind ?? "rect"}`;
   if (c.src) return c.src.split(/[\\/]/).pop() ?? c.src;
   if (c.adjust) return "Adjustment";
   return c.color ?? c.id;

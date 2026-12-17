@@ -4,7 +4,8 @@ use std::ops::RangeInclusive;
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use crate::model::{ClipKind, Project, TrackKind};
+use crate::anim::Anim;
+use crate::model::{Clip, ClipKind, Project, TrackKind};
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 pub struct Issue {
@@ -84,6 +85,7 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                 c.src.is_some(),
                 c.text.is_some(),
                 c.color.is_some(),
+                c.shape.is_some(),
                 c.adjust,
             ]
             .iter()
@@ -93,7 +95,7 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                 err(
                     cid,
                     format!(
-                        "clip {} needs exactly one of src, text, color or adjust (has {sources})",
+                        "clip {} needs exactly one of src, text, color, shape or adjust (has {sources})",
                         c.id
                     ),
                 );
@@ -115,11 +117,25 @@ pub fn validate(p: &Project) -> Vec<Issue> {
                     format!("clip {} colour {col} is not #rrggbb or #rrggbbaa", c.id),
                 );
             }
+            if let Some(s) = &c.shape {
+                for e in s.problems() {
+                    err(cid, format!("clip {} shape {e}", c.id));
+                }
+            }
+            if let Some(s) = &c.text {
+                for e in text_problems(s) {
+                    err(cid, format!("clip {} text {e}", c.id));
+                }
+            }
             if c.speed.max_value() <= 0.0 && !c.speed.is_animated() {
                 err(cid, format!("clip {} speed must be > 0", c.id));
             }
+            for m in transform_problems(c) {
+                err(cid, m);
+            }
         }
     }
+    out.extend(invisible_shapes(p));
     for t in &p.tracks {
         for w in t.clips.windows(2) {
             if w[1].start < w[0].end() - 1e-4 {
@@ -137,6 +153,12 @@ pub fn validate(p: &Project) -> Vec<Issue> {
             }
         }
     }
+    out.extend(
+        p.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .filter_map(baked_range),
+    );
     out
 }
 
@@ -173,6 +195,106 @@ fn loudness_issues(s: &crate::model::Settings) -> Vec<String> {
         .collect()
 }
 
+/// Warns when a clip uses source time outside its baked `enhance` copy,
+/// for example after it was trimmed longer.
+fn baked_range(c: &Clip) -> Option<Issue> {
+    let e = c.enhance.as_ref().filter(|e| e.length > 0.0)?;
+    let (a, b) = (c.source_time(c.start), c.source_time(c.end()));
+    let (lo, hi) = (a.min(b), a.max(b));
+    if lo >= -1e-3 && hi <= e.length + 1e-3 {
+        return None;
+    }
+    Some(Issue {
+        level: Level::Warning,
+        clip: Some(c.id.clone()),
+        message: format!(
+            "clip {} uses {lo:.2}..{hi:.2}s of its enhanced copy, which covers 0..{:.2}s; \
+             run enhance on it again (framewave enhance <project> --clip {})",
+            c.id, e.length, c.id
+        ),
+    })
+}
+
+/// Shapes that can never be seen: harmless to a render, so warnings, but
+/// almost always a mistake.
+fn invisible_shapes(p: &Project) -> impl Iterator<Item = Issue> + '_ {
+    p.tracks.iter().flat_map(|t| &t.clips).filter_map(|c| {
+        let why = c.shape.as_ref()?.shows_nothing()?;
+        Some(Issue {
+            level: Level::Warning,
+            clip: Some(c.id.clone()),
+            message: format!("clip {} shape {why}", c.id),
+        })
+    })
+}
+
+/// Bad colours in the look of a text clip.
+fn text_problems(s: &crate::model::TextStyle) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(f) = &s.fill
+        && let Err(e) = crate::paint::Paint::check(f)
+    {
+        out.push(format!("fill {e}"));
+    }
+    let colours = [
+        ("shadow", s.shadow.as_ref().map(|x| &x.color)),
+        ("glow", s.glow.as_ref().map(|x| &x.color)),
+    ];
+    for (what, col) in colours {
+        if let Some(col) = col
+            && parse_color(col).is_none()
+        {
+            out.push(format!("{what} colour {col} is not #rrggbb or #rrggbbaa"));
+        }
+    }
+    out
+}
+
+/// Anchor and shake values the renderer cannot use, as fix-it messages.
+fn transform_problems(c: &Clip) -> Vec<String> {
+    let tr = &c.transform;
+    let speed = Anim::Const(tr.shake_speed);
+    let tilt = Anim::Const(tr.shake_rotation);
+    let checks = [
+        (
+            "anchor_x",
+            &tr.anchor_x,
+            -1.0,
+            2.0,
+            "0..1 spans the picture",
+        ),
+        (
+            "anchor_y",
+            &tr.anchor_y,
+            -1.0,
+            2.0,
+            "0..1 spans the picture",
+        ),
+        ("shake", &tr.shake, 0.0, 0.2, "0.015 is a clean hit"),
+        ("shake_speed", &speed, 0.0, 60.0, "wobbles per second"),
+        ("shake_rotation", &tilt, 0.0, 20.0, "degrees"),
+    ];
+    checks
+        .into_iter()
+        .filter_map(|(name, a, lo, hi, hint)| {
+            let v = outside(a, lo, hi)?;
+            Some(format!(
+                "clip {} transform.{name} is {v}; use a number from {lo} to {hi} ({hint})",
+                c.id
+            ))
+        })
+        .collect()
+}
+
+/// The first value of `a` that is not a finite number in `lo..=hi`.
+fn outside(a: &Anim, lo: f64, hi: f64) -> Option<f64> {
+    let bad = |v: f64| !(v.is_finite() && (lo..=hi).contains(&v));
+    match a {
+        Anim::Const(v) => bad(*v).then_some(*v),
+        Anim::Keys(keys) => keys.iter().map(|k| k.v).find(|&v| bad(v)),
+    }
+}
+
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` to straight RGBA in 0..1.
 pub fn parse_color(s: &str) -> Option<[f32; 4]> {
     let h = s.strip_prefix('#')?;
@@ -199,7 +321,29 @@ pub fn parse_color(s: &str) -> Option<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Clip;
+    use crate::model::Enhance;
+
+    #[test]
+    fn warns_outside_enhanced_copy() {
+        let mut p = Project::default();
+        let mut c = Clip::media("baked.mkv", 0.0, 2.0);
+        c.id = "c1".into();
+        c.in_point = 1.0;
+        c.enhance = Some(Enhance {
+            source: "a.mp4".into(),
+            offset: 4.0,
+            length: 4.0,
+            ..Default::default()
+        });
+        p.tracks[0].clips.push(c);
+        let baked = |p: &Project| validate(p).iter().any(|i| i.message.contains("enhanced"));
+        assert!(!baked(&p));
+        p.tracks[0].clips[0].duration = 3.5;
+        assert!(baked(&p), "1..4.5 s leaves the 4 s copy");
+        p.tracks[0].clips[0].duration = 2.0;
+        p.tracks[0].clips[0].in_point = -0.5;
+        assert!(baked(&p), "a negative in leaves the copy too");
+    }
 
     #[test]
     fn finds_problems() {
@@ -237,6 +381,44 @@ mod tests {
         assert_eq!(validate(&p).len(), 1);
         p.settings.loudness = Some(-14.0);
         assert!(validate(&p).is_empty());
+    }
+
+    #[test]
+    fn anchor_and_shake_must_be_in_range() {
+        let mut p = Project::default();
+        let mut c = Clip::media("a.mp4", 0.0, 1.0);
+        c.id = "c1".into();
+        p.tracks[0].clips.push(c.clone());
+        assert!(validate(&p).is_empty());
+        c.transform.anchor_x = Anim::Const(1.5);
+        c.transform.anchor_y = Anim::Const(-0.5);
+        p.tracks[0].clips[0] = c.clone();
+        assert!(validate(&p).is_empty(), "a bit outside the picture is fine");
+        c.transform.anchor_y = Anim::Const(3.0);
+        c.transform.shake = Anim::Const(0.5);
+        c.transform.shake_speed = -1.0;
+        p.tracks[0].clips[0] = c;
+        let msgs: Vec<String> = validate(&p).into_iter().map(|i| i.message).collect();
+        assert_eq!(msgs.len(), 3, "{msgs:?}");
+        assert!(msgs[0].contains("anchor_y is 3; use a number from -1 to 2"));
+        assert!(msgs[1].contains("shake is 0.5"));
+        assert!(msgs[2].contains("shake_speed is -1"));
+    }
+
+    #[test]
+    fn invisible_shapes_are_warnings() {
+        let mut p = Project::default();
+        let mut c = Clip::new(0.0, 1.0);
+        c.id = "c1".into();
+        c.shape = Some(crate::shape::ShapeStyle {
+            fill: "none".into(),
+            ..Default::default()
+        });
+        p.tracks[0].clips.push(c);
+        let issues = validate(&p);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].level, Level::Warning);
+        assert!(issues[0].message.starts_with("clip c1 shape shows nothing"));
     }
 
     #[test]

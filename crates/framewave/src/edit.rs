@@ -11,7 +11,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::animate::text_motion;
 use crate::store::{Doc, base_of, media_ref};
+use crate::text_look;
 use crate::tools::{Kv, OpList, parse_json, parse_kv, parse_ops};
 
 /// Argument structs for commands that take only the project file. Each
@@ -211,6 +213,11 @@ struct AddOpts {
     from: f64,
     duration: Option<f64>,
     name: Option<String>,
+    /// Pixels from the canvas centre.
+    x: Option<f64>,
+    y: Option<f64>,
+    /// 1 = fitted to the canvas.
+    scale: Option<f64>,
 }
 
 /// Puts one media file on the timeline. Audio-only files go on an audio
@@ -278,8 +285,34 @@ fn add_media(ed: &mut Editor, base: &Path, media: &Path, o: &AddOpts) -> Result<
     );
     clip.in_point = o.from;
     clip.name = o.name.clone();
+    place(&mut clip, o, info.has_video, media)?;
     merge(&mut out, ed.edit(&[Op::AddClip { track, clip }])?);
     Ok(out)
+}
+
+/// Puts a new clip at `--x`/`--y` with size `--scale`.
+fn place(clip: &mut Clip, o: &AddOpts, has_video: bool, media: &Path) -> Result<()> {
+    if [o.x, o.y, o.scale].iter().any(Option::is_some) && !has_video {
+        bail!(
+            "{} has no picture, so --x, --y and --scale do not apply; leave them out",
+            media.display()
+        );
+    }
+    if let Some(v) = [o.x, o.y].into_iter().flatten().find(|v| !v.is_finite()) {
+        bail!("position {v} is not allowed; use pixels from the canvas centre, like 200 or -150");
+    }
+    if let Some(s) = o.scale.filter(|s| !(s.is_finite() && *s > 0.0)) {
+        bail!(
+            "scale {s} is not allowed; use a number above 0 (1 = fitted to the canvas, 0.5 = half)"
+        );
+    }
+    let t = &mut clip.transform;
+    for (anim, v) in [(&mut t.x, o.x), (&mut t.y, o.y), (&mut t.scale, o.scale)] {
+        if let Some(v) = v {
+            *anim = Anim::Const(v);
+        }
+    }
+    Ok(())
 }
 
 fn merge(a: &mut Applied, b: Applied) {
@@ -311,6 +344,15 @@ pub struct AddArgs {
     /// Clip label shown in `info`.
     #[arg(long)]
     pub name: Option<String>,
+    /// Pixels right of the canvas centre (negative = left).
+    #[arg(long)]
+    pub x: Option<f64>,
+    /// Pixels below the canvas centre (negative = higher).
+    #[arg(long)]
+    pub y: Option<f64>,
+    /// Size: 1 = fitted to the canvas, 0.5 = half.
+    #[arg(long)]
+    pub scale: Option<f64>,
 }
 
 pub fn add(a: AddArgs) -> Result<Value> {
@@ -321,14 +363,18 @@ pub fn add(a: AddArgs) -> Result<Value> {
         from: a.from.unwrap_or(0.0),
         duration: a.duration,
         name: a.name,
+        x: a.x,
+        y: a.y,
+        scale: a.scale,
     };
     let label = format!("add {}", a.media.display());
     let applied = doc.with(&label, |ed, base| add_media(ed, base, &a.media, &o))?;
     Ok(doc.report(&applied))
 }
 
-/// Add a text clip (titles, hooks, labels). It goes on the top text track
-/// that is free at that time, or a new track on top.
+/// Add a text clip (titles, hooks, labels), optionally with a gradient
+/// fill, drop shadow, glow and letter animation. It goes on the top text
+/// track that is free at that time, or a new track on top.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct TextArgs {
     /// Project file (`*.fw.json`).
@@ -372,10 +418,63 @@ pub struct TextArgs {
     #[arg(long)]
     #[serde(default)]
     pub pop: bool,
+    /// Paint for the letters instead of the colour: `#rrggbb(aa)`,
+    /// `linear(#a,#b,deg)` (0 = left to right) or `radial(#a,#b)`.
+    #[arg(long)]
+    pub fill: Option<String>,
+    /// Drop shadow `COLOR,X,Y,BLUR` in pixels like `#000000b3,0,6,12`.
+    /// Parts left off keep those values; no value (empty) = that shadow.
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    #[arg(value_name = "COLOR,X,Y,BLUR")]
+    pub shadow: Option<String>,
+    /// Glow under the letters `COLOR,RADIUS,STRENGTH` like `#ffffff,24,1`
+    /// (strength up to 4 for neon). No value (empty) = that glow.
+    #[arg(long, num_args = 0..=1, default_missing_value = "")]
+    #[arg(value_name = "COLOR,RADIUS,STRENGTH")]
+    pub glow: Option<String>,
+    /// Letter animation: typewriter, words, pop, rise, karaoke, highlight,
+    /// blur_in, reveal, wave, glitch or bounce.
+    #[arg(long)]
+    pub motion: Option<String>,
 }
 
 fn three() -> f64 {
     3.0
+}
+
+/// The look of a new text clip on a `w`×`h` canvas.
+fn text_style(a: &TextArgs, (w, h): (f64, f64)) -> Result<TextStyle> {
+    let mut style = TextStyle::new(a.content.replace("\\n", "\n"));
+    style.size = a.size.unwrap_or((h * 0.07).round());
+    style.max_width = (w * 0.88).round();
+    style.uppercase = a.uppercase;
+    style.background = a.background.clone();
+    if let Some(f) = &a.font {
+        style.font = f.clone();
+    }
+    if let Some(c) = &a.color {
+        style.color = c.clone();
+    }
+    if let Some(o) = &a.outline {
+        style.outline = Some(o.clone());
+        style.outline_width = (style.size * 0.08).round();
+    }
+    if let Some(v) = &a.fill {
+        style.fill = text_look::fill(v)?;
+    }
+    if let Some(v) = &a.shadow {
+        style.shadow = text_look::shadow(v)?;
+    }
+    if let Some(v) = &a.glow {
+        style.glow = text_look::glow(v)?;
+    }
+    if let Some(v) = &a.motion {
+        style.anim = match text_motion(v)? {
+            Some(m) => Some(serde_json::from_value(json!({ "style": m }))?),
+            None => None,
+        };
+    }
+    Ok(style)
 }
 
 pub fn text(a: TextArgs) -> Result<Value> {
@@ -384,23 +483,8 @@ pub fn text(a: TextArgs) -> Result<Value> {
         doc.project.settings.width as f64,
         doc.project.settings.height as f64,
     );
-    let mut style = TextStyle::new(a.content.replace("\\n", "\n"));
-    style.size = a.size.unwrap_or((h * 0.07).round());
-    style.max_width = (w * 0.88).round();
-    style.uppercase = a.uppercase;
-    style.background = a.background;
-    if let Some(f) = a.font {
-        style.font = f;
-    }
-    if let Some(c) = a.color {
-        style.color = c;
-    }
-    if let Some(o) = a.outline {
-        style.outline = Some(o);
-        style.outline_width = (style.size * 0.08).round();
-    }
     let mut clip = Clip::new(a.at, a.duration);
-    clip.text = Some(style);
+    clip.text = Some(text_style(&a, (w, h))?);
     clip.transform.x = Anim::Const(a.x.unwrap_or(0.0));
     clip.transform.y = Anim::Const(a.y.unwrap_or(0.0));
     if a.pop {
@@ -596,8 +680,11 @@ pub fn cut(a: CutArgs) -> Result<Value> {
 }
 
 /// Set any clip field by dotted path: `transform.scale`, `transform.fit`
-/// (contain/cover/stretch/none), `speed`, `volume`, `text.content`,
-/// `text.color`, `fade_in`, `muted`, `blend`, ...
+/// (contain/cover/stretch/none), `transform.anchor_x`/`anchor_y` (0..1,
+/// the point scale and rotation turn around), `transform.shake`,
+/// `transform.shake_speed` (Hz), `transform.shake_rotation` (degrees),
+/// `speed`, `volume`, `text.content`, `text.color`, `fade_in`, `muted`,
+/// `blend`, ...
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct SetArgs {
     /// Project file (`*.fw.json`).
@@ -625,7 +712,13 @@ pub fn set(a: SetArgs) -> Result<Value> {
 
 /// Add or replace a keyframe on an animatable field (`transform.x`,
 /// `transform.y`, `transform.scale`, `transform.rotation`,
-/// `transform.opacity`, `speed`, `volume`, `effects.0.<param>`).
+/// `transform.opacity`, `transform.anchor_x`, `transform.anchor_y`,
+/// `transform.shake`, `speed`, `volume`, `effects.0.<param>`, and on
+/// shape clips `shape.width`, `shape.height`, `shape.radius`,
+/// `shape.stroke_width`, `shape.trim_start`, `shape.trim_end`,
+/// `shape.trim_offset`). The anchor is the point scale and rotation turn
+/// around (0..1 across the clip, 0.5 = centre); shake is camera shake as a
+/// fraction of the canvas width.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct KeyframeArgs {
     /// Project file (`*.fw.json`).

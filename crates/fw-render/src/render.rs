@@ -1,18 +1,26 @@
 //! The compositor: turns a project and a time into a frame on the GPU.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use fw_core::{Blend, Clip, ClipKind, Fit, Project, Track, TrackKind, parse_color};
 use fw_plugins::{PluginKind, Registry};
 
+use crate::beat::BeatGrid;
 use crate::gpu::{Arena, Gpu, R8, RGBA, TexPool};
+use crate::lru::Lru;
 use crate::media::MediaCache;
 use crate::pipes::{ACC, Pipes, Res, bind_group, clear, pass};
+use crate::shape;
 use crate::shutter::{self, Place, fade};
-use crate::text::{Fonts, glyph_looks, rasterize};
+use crate::text::{Fonts, glyph_looks, hash_looks, rasterize};
+
+/// Text images kept on the GPU, by count and bytes. The ones shown longest
+/// ago go first, so still titles stay while moving letters (a wave cycles
+/// through 96 looks) come and go.
+const TEXT_CACHE: (usize, u64) = (256, 256 << 20);
 
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
@@ -47,7 +55,7 @@ pub struct Renderer {
     arena: Arena,
     media: MediaCache,
     fonts: Fonts,
-    texts: HashMap<u64, (wgpu::Texture, f64)>,
+    texts: Lru<(wgpu::Texture, f64)>,
     pub registry: Registry,
     pub base: PathBuf,
     pub opts: RenderOptions,
@@ -58,6 +66,8 @@ pub struct Renderer {
     layout: (u32, u32, f64),
     /// Motion blur of the project being drawn: on, shutter seconds, max samples.
     blur: (bool, f64, u32),
+    /// Beat markers of the project being drawn, for `fw.beat` and `fw.bar`.
+    beats: BeatGrid,
 }
 
 fn even(v: f64) -> u32 {
@@ -70,8 +80,10 @@ fn seed(id: &str) -> f32 {
     (h.finish() % 10_000) as f32 / 100.0
 }
 
-/// The `fw` uniform every plugin gets: size, clip time, progress, length, seed.
-fn fw_uniform(sz: wgpu::Extent3d, c: &Clip, local: f64) -> [f32; 8] {
+/// The `fw` uniform every plugin gets at timeline time `t`: size, clip
+/// time, progress, length, seed and the beat and bar phase.
+fn fw_uniform(sz: wgpu::Extent3d, c: &Clip, t: f64, beats: &BeatGrid) -> [f32; 8] {
+    let local = t - c.start;
     let prog = if c.duration > 0.0 {
         (local / c.duration) as f32
     } else {
@@ -84,8 +96,8 @@ fn fw_uniform(sz: wgpu::Extent3d, c: &Clip, local: f64) -> [f32; 8] {
         prog,
         c.duration as f32,
         seed(&c.id),
-        0.0,
-        0.0,
+        beats.beat(t),
+        beats.bar(t),
     ]
 }
 
@@ -147,7 +159,7 @@ impl Renderer {
             arena: Arena::default(),
             media: MediaCache::default(),
             fonts: Fonts::default(),
-            texts: HashMap::new(),
+            texts: Lru::new(TEXT_CACHE.0, TEXT_CACHE.1),
             registry: Registry::load(&[base.join("plugins")]),
             base: base.to_path_buf(),
             opts,
@@ -155,6 +167,7 @@ impl Renderer {
             canvas: (2, 2),
             layout: (2, 2, 30.0),
             blur: (false, 0.0, 0),
+            beats: BeatGrid::default(),
         })
     }
 
@@ -209,6 +222,7 @@ impl Renderer {
             ..mb.clone()
         };
         self.blur = (mb.on, open.shutter(p.settings.fps), mb.samples);
+        self.beats = BeatGrid::new(&p.markers);
         let (w, h) = self.canvas;
         if w > self.gpu.max_texture || h * 3 / 2 > self.gpu.max_texture {
             anyhow::bail!(
@@ -304,8 +318,8 @@ impl Renderer {
                 prog,
                 d as f32,
                 seed(&b.id),
-                0.0,
-                0.0,
+                self.beats.beat(t),
+                self.beats.bar(t),
             ];
             let params = plugin.param_values(&|id| tr.params.get(id).copied());
             self.run_plugin(enc, &plugin, &ta, &tb, &out, fw, params)?;
@@ -344,39 +358,27 @@ impl Renderer {
             return Ok(());
         }
         let (w, h) = self.canvas;
-        if c.kind() == ClipKind::Adjust {
+        // An adjustment layer works on a copy of everything below it, so
+        // its transform and shake move that picture like a camera.
+        let (layer, blend) = if c.kind() == ClipKind::Adjust {
             let snap = self.pool.take(&self.gpu, w, h, RGBA);
             enc.copy_texture_to_texture(
                 target.as_image_copy(),
                 snap.as_image_copy(),
                 target.size(),
             );
-            let layer = Layer {
-                tex: snap,
-                size: (w as f64, h as f64),
+            let size = (w as f64, h as f64);
+            (Layer { tex: snap, size }, Blend::Normal)
+        } else {
+            let Some(layer) = self.clip_layer(enc, c, t)? else {
+                return Ok(());
             };
-            let out = self.effects(enc, c, local, layer)?;
-            let full = [w as f64, h as f64];
-            self.composite(
-                enc,
-                &out.tex,
-                target,
-                full,
-                [full[0] / 2.0, full[1] / 2.0],
-                0.0,
-                opacity,
-                [0.0; 4],
-                Some(Blend::Normal),
-            );
-            return Ok(());
-        }
-        let Some(layer) = self.clip_layer(enc, c, t)? else {
-            return Ok(());
+            (layer, c.blend)
         };
-        let mut layer = self.effects(enc, c, local, layer)?;
+        let mut layer = self.effects(enc, c, t, layer)?;
         let s = self.opts.scale;
         if pose.blur > 0.5 {
-            layer = self.motion_blur(enc, c, local, layer, pose.blur * s)?;
+            layer = self.motion_blur(enc, c, t, layer, pose.blur * s)?;
         }
         let (size, canvas) = (layer.size, self.canvas);
         let at = move |x: f64| shutter::place(c, x, size, canvas, s);
@@ -392,7 +394,7 @@ impl Renderer {
                 p.rot,
                 p.opacity,
                 p.crop,
-                Some(c.blend),
+                Some(blend),
             );
             return Ok(());
         }
@@ -415,7 +417,7 @@ impl Renderer {
             0.0,
             1.0,
             [0.0; 4],
-            Some(c.blend),
+            Some(blend),
         );
         Ok(())
     }
@@ -488,9 +490,14 @@ impl Renderer {
             (w as f64, h as f64),
             self.opts.scale,
         );
-        let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
-        let k = ((base.0 * grow) / native.0).min(1.0);
-        let size = (even(native.0 * k), even(native.1 * k));
+        let size = if fw_media::svg::is_svg_path(&path) {
+            // Vectors are drawn at the size they show, even when small.
+            fw_media::svg::draw_size(base, &c.transform.scale)
+        } else {
+            let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
+            let k = ((base.0 * grow) / native.0).min(1.0);
+            (even(native.0 * k), even(native.1 * k))
+        };
         let mut decode = path.clone();
         if self.opts.proxies && !info.still {
             let proxy = fw_media::proxy::proxy_path(&self.base, &path);
@@ -550,35 +557,33 @@ impl Renderer {
                 )
                     .hash(&mut hsh);
                 let looks = glyph_looks(style, t - c.start, c.duration);
-                for g in &looks {
-                    let q = |v: f32| (v * 64.0).round() as i32;
-                    (q(g.alpha), q(g.scale), q(g.dy), g.lit).hash(&mut hsh);
-                }
+                hash_looks(&looks, (style.size * s * grow) as f32, &mut hsh);
                 let key = hsh.finish();
-                if !self.texts.contains_key(&key) {
-                    let (font, found) = self.fonts.get(&style.font, &self.base);
-                    if !found {
-                        self.warnings.insert(format!(
-                            "clip {}: font '{}' not found, using Anton",
-                            c.id, style.font
-                        ));
+                let (tex, grow) = match self.texts.get(key) {
+                    Some(hit) => hit,
+                    None => {
+                        let (font, found) = self.fonts.get(&style.font, &self.base);
+                        if !found {
+                            self.warnings.insert(format!(
+                                "clip {}: font '{}' not found, using Anton",
+                                c.id, style.font
+                            ));
+                        }
+                        let img = rasterize(
+                            style,
+                            &font,
+                            (s * grow) as f32,
+                            max_w as f32,
+                            extra as f32,
+                            &looks,
+                        );
+                        let tex = self.gpu.texture(img.width, img.height, RGBA);
+                        self.gpu.upload(&tex, &img.rgba, img.width * 4);
+                        let bytes = img.rgba.len() as u64;
+                        self.texts.insert(key, (tex.clone(), grow), bytes);
+                        (tex, grow)
                     }
-                    let img = rasterize(
-                        style,
-                        &font,
-                        (s * grow) as f32,
-                        max_w as f32,
-                        extra as f32,
-                        &looks,
-                    );
-                    let tex = self.gpu.texture(img.width, img.height, RGBA);
-                    self.gpu.upload(&tex, &img.rgba, img.width * 4);
-                    if self.texts.len() > 256 {
-                        self.texts.clear();
-                    }
-                    self.texts.insert(key, (tex, grow));
-                }
-                let (tex, grow) = self.texts.get(&key).cloned().context("text cache")?;
+                };
                 let sz = tex.size();
                 Ok(Some(Layer {
                     tex,
@@ -630,17 +635,61 @@ impl Renderer {
                     }
                 }
             }
+            ClipKind::Shape => Ok(self.shape_layer(enc, c, t)),
             ClipKind::Adjust => Ok(None),
         }
     }
 
+    /// Draws a shape clip with the SDF shader into a fresh texture, sharp
+    /// at the size it shows (up to 4x for clips that scale up), with the
+    /// shape centred so it sits at the clip's position.
+    fn shape_layer(&mut self, enc: &mut wgpu::CommandEncoder, c: &Clip, t: f64) -> Option<Layer> {
+        let style = c.shape.as_ref()?;
+        for p in style.problems() {
+            self.warnings.insert(format!("clip {}: {p}", c.id));
+        }
+        let s = self.opts.scale;
+        let k = s * c.transform.scale.max_value().clamp(1.0, 4.0);
+        // Room for effects and blurs to spread past the shape.
+        let extra = if c.effects.is_empty() && !c.animate.blurs() {
+            0.0
+        } else {
+            let (w, h) = style.max_size();
+            (w.max(h).max(0.0) * k * 0.25).clamp(24.0, 128.0) / k
+        };
+        let max_tex = self.gpu.max_texture.min(8192);
+        let local = t - c.start;
+        let plan = shape::plan(style, local, k, extra, max_tex)?;
+        let (tw, th) = plan.tex;
+        let tex = self.pool.take(&self.gpu, tw, th, RGBA);
+        // Edges one canvas pixel wide at the scale the layer shows now (as
+        // `shutter::place` sizes it), often below the scale it was made for.
+        let shown = c.transform.scale.at(local) * c.animate.pose(local, c.duration).scale;
+        let aa = shape::edge_width(plan.k / (s * shown.abs()));
+        let u = shape::uniform(&plan.frame, plan.tex, aa);
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.shape_layout,
+            &[Res::Uni(&ub, uo, shape::UNIFORM_BYTES)],
+        );
+        pass(enc, &tex, &self.pipes.shape, &bg, Some([0.0; 4]));
+        let px = s / plan.k;
+        Some(Layer {
+            tex,
+            size: (tw as f64 * px, th as f64 * px),
+        })
+    }
+
+    /// Runs the clip's effects on `layer` at timeline time `t`.
     fn effects(
         &mut self,
         enc: &mut wgpu::CommandEncoder,
         c: &Clip,
-        local: f64,
+        t: f64,
         mut layer: Layer,
     ) -> Result<Layer> {
+        let local = t - c.start;
         for e in c.effects.iter().filter(|e| !e.disabled) {
             let Some(plugin) = self
                 .registry
@@ -654,7 +703,7 @@ impl Renderer {
             };
             let sz = layer.tex.size();
             let out = self.pool.take(&self.gpu, sz.width, sz.height, RGBA);
-            let fw = fw_uniform(sz, c, local);
+            let fw = fw_uniform(sz, c, t, &self.beats);
             let params = plugin.param_values(&|id| e.params.get(id).map(|a| a.at(local)));
             if self.run_plugin(enc, &plugin, &layer.tex, &layer.tex, &out, fw, params)? {
                 layer.tex = out;
@@ -663,12 +712,13 @@ impl Renderer {
         Ok(layer)
     }
 
-    /// Blur from an in/out animation (blur, whip), `radius` in canvas pixels.
+    /// Blur from an in/out animation (blur, whip) at timeline time `t`,
+    /// `radius` in canvas pixels.
     fn motion_blur(
         &mut self,
         enc: &mut wgpu::CommandEncoder,
         c: &Clip,
-        local: f64,
+        t: f64,
         mut layer: Layer,
         radius: f64,
     ) -> Result<Layer> {
@@ -677,7 +727,7 @@ impl Renderer {
         };
         let sz = layer.tex.size();
         let out = self.pool.take(&self.gpu, sz.width, sz.height, RGBA);
-        let fw = fw_uniform(sz, c, local);
+        let fw = fw_uniform(sz, c, t, &self.beats);
         let r = radius * sz.width as f64 / layer.size.0.max(1.0);
         let params = plugin.param_values(&|id| (id == "radius").then_some(r.min(80.0)));
         if self.run_plugin(enc, &plugin, &layer.tex, &layer.tex, &out, fw, params)? {

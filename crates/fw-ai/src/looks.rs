@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use fw_core::{Anim, Clip, ClipKind, Ease, Editor, Key, Op, Project, Ramp, TrackKind};
+use fw_core::{Anim, Clip, ClipKind, Editor, Op, Project, Ramp, TrackKind};
 
 use crate::beats::Beats;
 use crate::social::punch_ops;
@@ -72,34 +72,13 @@ fn curve_op(c: &Clip, r: Ramp, strength: f64) -> Op {
     }
 }
 
-/// Short spike 0 → peak → 0 at clip-local time `l`.
-fn spike(l: f64, peak: f64, len: f64) -> Anim {
-    let k = |t: f64, v: f64, ease| Key {
-        t: crate::round(t),
-        v,
-        ease,
-    };
-    Anim::Keys(vec![
-        k(0.0, 0.0, Ease::Hold),
-        k((l - 0.01).max(0.0), 0.0, Ease::Linear),
-        k(l, peak, Ease::Out),
-        k(l + len, 0.0, Ease::Linear),
-    ])
-}
-
-fn drop_shake(p: &Project, beats: &Beats) -> Vec<Op> {
-    let mut ops = Vec::new();
-    for &d in &beats.drops {
-        let Some(c) = media(p).into_iter().find(|c| c.contains(d)) else {
-            continue;
-        };
-        ops.push(Op::AddEffect {
-            clip: c.id.clone(),
-            plugin: "shake".into(),
-            params: BTreeMap::from([("amount".to_string(), spike(d - c.start, 1.0, 0.5))]),
-        });
-    }
-    ops
+/// A short camera shake on each drop, on the clip that shows there: it
+/// hits `peak` (a fraction of the canvas width) and settles in 0.35 s.
+pub(crate) fn drop_shake(p: &Project, beats: &Beats, peak: f64) -> Vec<Op> {
+    crate::camera::by_clip(p, &beats.drops)
+        .into_iter()
+        .map(|(c, at)| crate::camera::shake(c, &at, peak, 0.35))
+        .collect()
 }
 
 /// Velocity edit: cut every media clip into pieces of two beats; each piece
@@ -118,7 +97,7 @@ pub fn velocity(p: &Project, beats: &Beats) -> Result<Vec<Op>> {
             .filter(|&&t| t > c.start + 0.2 && t < c.end() - 0.2)
             .map(|&t| Op::Split {
                 clip: c.id.clone(),
-                at: crate::round(t),
+                at: crate::beats::cut_time(t, p.settings.fps, 0),
             })
             .rev()
             .collect();
@@ -130,7 +109,7 @@ pub fn velocity(p: &Project, beats: &Beats) -> Result<Vec<Op>> {
         .map(|c| curve_op(c, Ramp::FlashIn, 1.0))
         .collect();
     sim.push(curves)?;
-    let punch = punch_ops(sim.p(), &beats.pick(2, 0, 0.0, p.duration()), 0.05);
+    let punch = punch_ops(sim.p(), &beats.pick(2, 0, 0.0, p.duration()), 0.05, None)?;
     sim.push(punch)?;
     Ok(sim.ops)
 }
@@ -159,9 +138,9 @@ pub fn montage(p: &Project, beats: &Beats) -> Result<Vec<Op>> {
         }
     }
     sim.push(ops)?;
-    let punch = punch_ops(sim.p(), &beats.pick(1, 0, 0.0, p.duration()), 0.07);
+    let punch = punch_ops(sim.p(), &beats.pick(1, 0, 0.0, p.duration()), 0.07, None)?;
     sim.push(punch)?;
-    let shake = drop_shake(sim.p(), beats);
+    let shake = drop_shake(sim.p(), beats, 0.02);
     sim.push(shake)?;
     Ok(sim.ops)
 }
@@ -256,7 +235,11 @@ mod tests {
             b.transition.as_ref().map(|t| t.plugin.as_str()),
             Some("whip")
         );
-        assert!(b.effects.iter().any(|e| e.plugin == "shake"));
+        assert!(b.effects.iter().all(|e| e.plugin != "shake"));
+        assert!(
+            (b.transform.shake.at(0.0) - 0.02).abs() < 1e-9,
+            "shake on the drop"
+        );
         assert!(matches!(b.transform.scale, Anim::Keys(_)));
         assert!(matches!(b.speed, Anim::Keys(_)));
     }
@@ -268,6 +251,39 @@ mod tests {
         for c in media(&out) {
             assert_eq!(c.effects.len(), 2);
             assert_eq!(c.transform.scale, Anim::Const(1.0));
+        }
+    }
+
+    #[test]
+    fn no_look_pushes_a_plugin_past_its_range() {
+        let plugins = fw_plugins::Registry::builtin();
+        let check = |look: &str, plugin: &str, id: &str, v: f64| {
+            let manifest = &plugins.get(plugin).expect("built-in plugin").manifest;
+            let param = manifest.params.iter().find(|q| q.id == id).unwrap();
+            let (lo, hi) = (param.min.unwrap_or(f64::MIN), param.max.unwrap_or(f64::MAX));
+            assert!((lo..=hi).contains(&v), "{look}: {plugin}.{id} = {v}");
+        };
+        let p = project();
+        for look in ["clean", "full", "velocity", "montage", "cine"] {
+            for op in crate::social::look_ops(&p, &beats(), look.parse().unwrap()).unwrap() {
+                match op {
+                    Op::AddEffect { plugin, params, .. } => {
+                        for (id, a) in &params {
+                            let keys = match a {
+                                Anim::Const(v) => vec![*v],
+                                Anim::Keys(keys) => keys.iter().map(|k| k.v).collect(),
+                            };
+                            keys.into_iter().for_each(|v| check(look, &plugin, id, v));
+                        }
+                    }
+                    Op::SetTransition { plugin, params, .. } => {
+                        params
+                            .iter()
+                            .for_each(|(id, v)| check(look, &plugin, id, *v));
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }

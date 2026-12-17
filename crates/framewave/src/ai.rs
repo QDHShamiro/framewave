@@ -7,15 +7,16 @@ use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use fw_ai::beats::{self, Beats};
 use fw_ai::captions::CaptionStyle;
-use fw_ai::reframe::ReframeOptions;
+use fw_ai::reframe::{Faces, ReframeOptions};
 use fw_ai::silence::SilenceOptions;
-use fw_ai::social::{BeatCutOptions, Look};
+use fw_ai::social::{BeatCut, BeatCutOptions, Look};
 use fw_ai::transcript::{TranscribeOptions, Transcript};
 use fw_core::{Applied, Clip, Op, Project, TrackKind};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::animate::text_motion;
 use crate::store::{Doc, media_ref};
 
 /// Find pauses in the timeline audio and cut them out (all tracks, gaps
@@ -227,7 +228,7 @@ pub struct CaptionsArgs {
     #[serde(default)]
     pub no_pop: bool,
     /// Animate words in sync with the speech: karaoke, highlight, pop,
-    /// words, rise or typewriter.
+    /// words, rise, typewriter, blur_in, reveal, wave, glitch or bounce.
     #[arg(long)]
     #[serde(default)]
     pub words: Option<String>,
@@ -253,11 +254,8 @@ pub fn captions(a: CaptionsArgs) -> Result<Value> {
         y: a.y.or(d.y),
         background: a.background.or(d.background),
         words: match a.words.as_deref() {
-            None | Some("none") => None,
-            Some(w) => Some(
-                serde_json::from_value(json!(w))
-                    .map_err(|_| anyhow!("unknown word animation '{w}'; use karaoke, highlight, pop, words, rise or typewriter"))?,
-            ),
+            Some(w) => text_motion(w)?,
+            None => None,
         },
         highlight: a.highlight,
     };
@@ -289,37 +287,94 @@ fn add_captions(doc: &mut Doc, t: &Transcript, style: &CaptionStyle) -> Result<A
     })
 }
 
-/// Tempo, beat times, downbeats and drops of a music file or of the
-/// project's timeline audio. Use the times for cuts and effects.
+/// Tempo, beats, bar starts (downbeats), drops, onsets and sections (calm,
+/// build, drop, outro) of a music file or of the project's timeline audio.
+/// Use the times for cuts and effects; --mark writes them as markers.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct BeatsArgs {
     /// Audio/video file, or a project file for its timeline audio.
     pub source: PathBuf,
-    /// List every beat (default: the first 64).
+    /// List every beat and onset (default: the first 64 of each).
     #[arg(long)]
     #[serde(default)]
     pub all: bool,
+    /// Write markers into the project: `beat` or `downbeat` on each beat,
+    /// `drop` on drops, `section:<kind>` on section starts, all with
+    /// `auto: true`. Replaces the markers an earlier --mark wrote and keeps
+    /// all others, also your own `drop` or `beat` markers.
+    #[arg(long)]
+    #[serde(default)]
+    pub mark: bool,
+    /// Project to mark when the source is a music file.
+    #[arg(long)]
+    pub into: Option<PathBuf>,
+    /// Timeline time in seconds where the music starts (for --mark).
+    #[arg(long)]
+    pub offset: Option<f64>,
 }
 
 pub fn beats(a: BeatsArgs) -> Result<Value> {
+    let target = mark_target(&a)?;
     let b = if is_project(&a.source) {
         let doc = Doc::open(&a.source)?;
         timeline_beats(&doc)?
     } else {
         file_beats(&a.source)?
     };
-    let shown = if a.all {
-        b.beats.len()
-    } else {
-        b.beats.len().min(64)
+    let mut v = beats_json(&b, a.all);
+    if let Some(path) = target {
+        v["marked"] = crate::markers::mark_beats(&path, &b, a.offset.unwrap_or(0.0))?;
+    }
+    Ok(v)
+}
+
+/// The project --mark writes into, once the flags are known to fit.
+fn mark_target(a: &BeatsArgs) -> Result<Option<PathBuf>> {
+    if let Some(o) = a.offset.filter(|o| !o.is_finite()) {
+        bail!("--offset must be a number of seconds, got {o}");
+    }
+    if !a.mark {
+        if a.into.is_some() || a.offset.is_some() {
+            bail!("--into and --offset only work with --mark; add --mark to write markers");
+        }
+        return Ok(None);
+    }
+    match (&a.into, is_project(&a.source)) {
+        (None, true) => Ok(Some(a.source.clone())),
+        (Some(p), false) if is_project(p) => Ok(Some(p.clone())),
+        (Some(p), false) => bail!(
+            "--into must be a project file (*.fw.json), got {}",
+            p.display()
+        ),
+        (None, false) => bail!(
+            "--mark needs a project: give a project file as the source, or add --into PROJECT.fw.json to mark the music of {}",
+            a.source.display()
+        ),
+        (Some(_), true) => bail!(
+            "--into is for music files; the markers go into the source project {}, so leave out --into",
+            a.source.display()
+        ),
+    }
+}
+
+/// Beats as JSON; beats and onsets list the first 64 unless `all`.
+fn beats_json(b: &Beats, all: bool) -> Value {
+    let first = |v: &[f64]| -> Vec<f64> {
+        let n = if all { v.len() } else { v.len().min(64) };
+        v[..n].to_vec()
     };
-    Ok(json!({
+    json!({
         "bpm": fw_ai::round(b.bpm),
         "count": b.beats.len(),
-        "beats": &b.beats[..shown],
+        "beats": first(&b.beats),
+        "bars": b.bars().len(),
         "downbeats": b.downbeats,
         "drops": b.drops,
-    }))
+        "drop_db": b.drop_db,
+        "drop_confident": b.confident(),
+        "sections": b.sections,
+        "onsets": first(&b.onsets),
+    })
 }
 
 /// Puts `clip` on the first empty audio track, or on a new one.
@@ -366,7 +421,7 @@ fn timeline_beats(doc: &Doc) -> Result<Beats> {
 #[derive(Debug, Clone, Copy, clap::ValueEnum, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LookArg {
-    /// Cuts on the beat, small zoom punches, soft grade.
+    /// Cuts on the beat, small zoom punches, soft grade, a light shake on drops.
     Clean,
     /// Punch on every beat, flash cuts, shake and glitch on drops.
     Full,
@@ -391,7 +446,11 @@ impl From<LookArg> for Look {
 }
 
 /// Music video / montage in one step: puts the music on an audio track and
-/// cuts the videos to its beat, cycling through them (no shot repeats).
+/// cuts the videos to its beat on whole frames, never late. With a clear
+/// drop, builds and drops are cut twice as fast and every drop and section
+/// start gets a cut. Each shot shows footage not shown before; only when
+/// all of it is used do shots repeat (`repeats` counts them). The videos
+/// are muted unless --keep-audio.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct BeatcutArgs {
     /// Project file (`*.fw.json`).
@@ -399,13 +458,35 @@ pub struct BeatcutArgs {
     /// Music file.
     #[arg(long)]
     pub music: PathBuf,
-    /// Videos or images to cut between.
+    /// Videos or images to cut between. An image is one shot of footage; a
+    /// file given twice counts once.
     #[arg(long, required = true, num_args = 1..)]
     pub sources: Vec<PathBuf>,
     /// Cut every n beats (default 2).
     #[arg(long)]
     pub every: Option<usize>,
-    /// Skip this many seconds at the start of each source.
+    /// Shot lengths in beats, used in turn, e.g. `2,2,1,1`; replaces --every.
+    #[arg(long)]
+    pub pattern: Option<String>,
+    /// Start cutting this many beats after the first beat (or bar).
+    #[arg(long)]
+    pub offset: Option<usize>,
+    /// Start on the first bar start (downbeat).
+    #[arg(long)]
+    #[serde(default)]
+    pub downbeats: bool,
+    /// One cut speed for the whole song: no faster cuts in builds and drops.
+    #[arg(long)]
+    #[serde(default)]
+    pub no_sections: bool,
+    /// Cut this many frames before each beat (default 0).
+    #[arg(long)]
+    pub early: Option<u32>,
+    /// Keep the sound of the videos (default: muted).
+    #[arg(long)]
+    #[serde(default)]
+    pub keep_audio: bool,
+    /// Skip this many seconds at the start of each video.
     #[arg(long)]
     pub skip: Option<f64>,
     /// Stop after this many seconds (default: end of the music's beats).
@@ -431,12 +512,25 @@ pub fn beatcut(a: BeatcutArgs) -> Result<Value> {
     let music = media_ref(&doc.base, &a.music);
     let o = BeatCutOptions {
         every: a.every.unwrap_or(2).max(1),
+        pattern: a
+            .pattern
+            .as_deref()
+            .map(parse_pattern)
+            .transpose()?
+            .unwrap_or_default(),
+        offset: a.offset.unwrap_or(0),
+        downbeats: a.downbeats,
+        sections: !a.no_sections,
+        early: a.early.unwrap_or(0),
+        keep_audio: a.keep_audio,
         from: 0.0,
         to: Some(end),
         skip: a.skip.unwrap_or(0.0),
     };
+    let mut cut = BeatCut::default();
     let applied = doc.with("beatcut", |ed, base| {
-        let mut ops = fw_ai::social::beatcut_ops(ed.project(), base, &sources, &b, &o)?;
+        cut = fw_ai::social::beatcut_ops(ed.project(), base, &sources, &b, &o)?;
+        let mut ops = std::mem::take(&mut cut.ops);
         let mut clip = Clip::media(music, 0.0, fw_ai::round(end));
         clip.fade_out = 0.5_f64.min(end / 4.0);
         ops.extend(audio_track_ops(ed.project(), clip));
@@ -449,11 +543,37 @@ pub fn beatcut(a: BeatcutArgs) -> Result<Value> {
     })?;
     let mut r = doc.report(&applied);
     r["bpm"] = json!(fw_ai::round(b.bpm));
+    r["cuts"] = json!(
+        cut.cuts
+            .iter()
+            .map(|&t| fw_ai::round(t))
+            .collect::<Vec<_>>()
+    );
+    r["pattern"] = json!(cut.pattern);
+    r["sections"] = json!(cut.sections);
+    r["repeats"] = json!(cut.repeats);
+    r["early"] = json!(o.early);
     Ok(r)
 }
 
-/// Auto vertical (or any size): changes the canvas and pans each video to
-/// follow the action (faces, motion, detail).
+/// `2,2,1,1` to shot lengths in beats.
+fn parse_pattern(s: &str) -> Result<Vec<usize>> {
+    s.split(',')
+        .map(|x| {
+            x.trim().parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                anyhow!(
+                    "bad --pattern '{s}': use beat counts of 1 or more separated by commas, e.g. 2,2,1,1"
+                )
+            })
+        })
+        .collect()
+}
+
+/// Auto vertical (or any size): sets the canvas size, makes each video
+/// cover it and pans it to keep the subject in the crop. Shots with a face
+/// aim at the main face and keep it whole, with headroom (face model from
+/// `setup face`); other shots follow motion and detail. The report says per
+/// clip how often a face was found.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct ReframeArgs {
     /// Project file (`*.fw.json`).
@@ -464,6 +584,33 @@ pub struct ReframeArgs {
     /// Target height (default 1920).
     #[arg(long)]
     pub height: Option<u32>,
+    /// Aim at faces: `auto` (when the face model is installed), `on` (fail
+    /// without it) or `off` (motion and detail only).
+    #[arg(long, value_enum, default_value = "auto")]
+    #[serde(default)]
+    pub faces: FacesArg,
+}
+
+#[derive(Debug, Clone, Copy, Default, clap::ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FacesArg {
+    /// Aim at faces when the face model is installed.
+    #[default]
+    Auto,
+    /// Aim at faces; fail when the face model is missing.
+    On,
+    /// Motion and detail only.
+    Off,
+}
+
+impl From<FacesArg> for Faces {
+    fn from(f: FacesArg) -> Faces {
+        match f {
+            FacesArg::Auto => Faces::Auto,
+            FacesArg::On => Faces::On,
+            FacesArg::Off => Faces::Off,
+        }
+    }
 }
 
 pub fn reframe(a: ReframeArgs) -> Result<Value> {
@@ -472,16 +619,19 @@ pub fn reframe(a: ReframeArgs) -> Result<Value> {
     let o = ReframeOptions {
         width: a.width.unwrap_or(d.width),
         height: a.height.unwrap_or(d.height),
+        faces: a.faces.into(),
         ..d
     };
-    let ops = fw_ai::reframe::reframe(&doc.project, &doc.base, &o)?;
-    let applied = doc.edit(&ops, "reframe")?;
-    Ok(doc.report(&applied))
+    let plan = fw_ai::reframe::plan(&doc.project, &doc.base, &o)?;
+    let applied = doc.edit(&plan.ops, "reframe")?;
+    let mut r = doc.report(&applied);
+    r["faces"] = json!(plan.faces);
+    Ok(r)
 }
 
-/// Social media look synced to the beat: zoom punches, grade; `full` adds
-/// flash cuts and shake/glitch on drops. Beats come from `music` or the
-/// timeline audio.
+/// Social media look synced to the beat: zoom punches, grade, a camera
+/// shake on drops; `full` adds flash cuts and glitch on drops. Beats come
+/// from `music` or the timeline audio.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct LookArgs {
     /// Project file (`*.fw.json`).

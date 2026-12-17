@@ -76,11 +76,13 @@ impl Doc {
 
     /// Saves the current project and pushes `before` on the undo stack.
     pub fn commit(&self, before: &Project, label: &str) -> Result<()> {
+        // Checked first: a project that cannot be saved leaves no undo step.
+        let json = self.project.to_file_json()?;
         if *before != self.project {
             push(&self.stack("undo"), before, label)?;
             let _ = std::fs::remove_dir_all(self.stack("redo"));
         }
-        self.project.save(&self.path)
+        Project::write_file(&self.path, &json)
     }
 
     pub fn undo(&mut self) -> Result<String> {
@@ -276,6 +278,36 @@ mod tests {
         )
         .unwrap();
         assert!(d.redo().is_err());
+    }
+
+    #[test]
+    fn edits_that_cannot_be_saved_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.fw.json");
+        Project::default().save(&path).unwrap();
+        let mut d = Doc::open(&path).unwrap();
+        let err = d
+            .edit(
+                // Op checks let a NaN fps through; the save check stops it.
+                &[Op::SetSettings {
+                    width: None,
+                    height: None,
+                    fps: Some(f64::NAN),
+                    background: None,
+                    motion_blur: None,
+                    shutter_angle: None,
+                    blur_samples: None,
+                    loudness: None,
+                    true_peak: None,
+                }],
+                "settings",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("NaN or infinite"), "{err}");
+        let saved = Doc::open(&path).unwrap().project.settings.fps;
+        assert_eq!(saved, Project::default().settings.fps);
+        assert!(d.undo().is_err(), "no undo step for an edit never saved");
     }
 
     #[test]

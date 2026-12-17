@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::anim::Anim;
 use crate::motion::Animate;
+use crate::shape::ShapeStyle;
 use crate::text_motion::TextAnim;
 
 pub const FORMAT_VERSION: u32 = 1;
@@ -168,8 +169,8 @@ fn is_zero_f(v: &f64) -> bool {
     *v == 0.0
 }
 
-/// One item on a track. Exactly one of `src`, `text`, `color` or `adjust`
-/// says what it shows.
+/// One item on a track. Exactly one of `src`, `text`, `color`, `shape` or
+/// `adjust` says what it shows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Clip {
     #[serde(default)]
@@ -186,6 +187,9 @@ pub struct Clip {
     /// Solid colour `#rrggbb` or `#rrggbbaa`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Vector shape (box, circle, line, star, pie...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<ShapeStyle>,
     /// Adjustment layer: its effects apply to everything below it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub adjust: bool,
@@ -221,8 +225,36 @@ pub struct Clip {
     /// even when the project has it off. Unset = like the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_blur: Option<bool>,
+    /// Set by `enhance`: the original media and what was done to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enhance: Option<Enhance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+/// What `enhance` did to a clip, so it can run again from the original
+/// media or be undone exactly with `enhance --off`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Enhance {
+    /// The original media file.
+    pub source: String,
+    /// Where the baked copy starts in the original file, in seconds. The
+    /// original `in` is `in + offset`.
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub offset: f64,
+    /// Length of the baked copy in seconds (0 = nothing baked, `src` is
+    /// still the original).
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub length: f64,
+    /// Steps applied, like `denoise:light`, `stabilize`, `levels` or `audio:clean`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// The settings the steps came from, so a re-run can start from them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, serde_json::Value>,
+    /// Cache key of the baked copy (empty when nothing was baked).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hash: String,
 }
 
 impl Clip {
@@ -234,6 +266,7 @@ impl Clip {
             src: None,
             text: None,
             color: None,
+            shape: None,
             adjust: false,
             in_point: 0.0,
             speed: Anim::one(),
@@ -247,6 +280,7 @@ impl Clip {
             blend: Blend::Normal,
             animate: Animate::default(),
             motion_blur: None,
+            enhance: None,
             name: None,
         }
     }
@@ -278,6 +312,8 @@ impl Clip {
             ClipKind::Text
         } else if self.color.is_some() {
             ClipKind::Color
+        } else if self.shape.is_some() {
+            ClipKind::Shape
         } else {
             ClipKind::Media
         }
@@ -289,6 +325,7 @@ pub enum ClipKind {
     Media,
     Text,
     Color,
+    Shape,
     Adjust,
 }
 
@@ -376,12 +413,29 @@ pub struct Transform {
     pub scale: Anim,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: Anim,
+    /// Point that stays put while the clip scales and turns, 0..1 across
+    /// the fitted picture (the same coordinates as `crop`). 0.5 = centre.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub anchor_x: Anim,
+    /// Like `anchor_x`, 0 = top, 1 = bottom.
+    #[serde(default = "half", skip_serializing_if = "is_half")]
+    pub anchor_y: Anim,
     #[serde(default = "Anim::one", skip_serializing_if = "is_one")]
     pub opacity: Anim,
     #[serde(default, skip_serializing_if = "is_no_crop")]
     pub crop: [f64; 4],
     #[serde(default, skip_serializing_if = "is_contain")]
     pub fit: Fit,
+    /// Camera shake strength as a fraction of the canvas width (0.015 =
+    /// clean hit, 0.03 = loud). Key it as a short spike on a hit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shake: Anim,
+    /// Shake wobbles per second.
+    #[serde(default = "shake_speed", skip_serializing_if = "is_shake_speed")]
+    pub shake_speed: f64,
+    /// Largest shake tilt in degrees at `shake` 0.02.
+    #[serde(default = "shake_rotation", skip_serializing_if = "is_shake_rotation")]
+    pub shake_rotation: f64,
 }
 
 fn is_no_crop(c: &[f64; 4]) -> bool {
@@ -389,6 +443,24 @@ fn is_no_crop(c: &[f64; 4]) -> bool {
 }
 fn is_contain(f: &Fit) -> bool {
     *f == Fit::Contain
+}
+fn half() -> Anim {
+    Anim::Const(0.5)
+}
+fn is_half(a: &Anim) -> bool {
+    a.is_const(0.5)
+}
+fn shake_speed() -> f64 {
+    12.0
+}
+fn is_shake_speed(v: &f64) -> bool {
+    *v == shake_speed()
+}
+fn shake_rotation() -> f64 {
+    1.0
+}
+fn is_shake_rotation(v: &f64) -> bool {
+    *v == shake_rotation()
 }
 
 impl Default for Transform {
@@ -398,9 +470,14 @@ impl Default for Transform {
             y: Anim::Const(0.0),
             scale: Anim::one(),
             rotation: Anim::Const(0.0),
+            anchor_x: half(),
+            anchor_y: half(),
             opacity: Anim::one(),
             crop: [0.0; 4],
             fit: Fit::Contain,
+            shake: Anim::Const(0.0),
+            shake_speed: shake_speed(),
+            shake_rotation: shake_rotation(),
         }
     }
 }
@@ -460,6 +537,82 @@ pub struct TextStyle {
     /// Letter-by-letter or word-by-word animation (typewriter, karaoke...).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim: Option<TextAnim>,
+    /// Gradient fill instead of `color`: `linear(#a,#b,deg)` or
+    /// `radial(#a,#b)` across the text box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// Drop shadow under the letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<TextShadow>,
+    /// Soft coloured light around the letters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glow: Option<TextGlow>,
+}
+
+/// Drop shadow: a blurred copy of the letters, offset and drawn below.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextShadow {
+    #[serde(default = "shadow_color")]
+    pub color: String,
+    /// Offset in pixels (y grows downwards).
+    #[serde(default)]
+    pub x: f64,
+    #[serde(default = "shadow_y")]
+    pub y: f64,
+    /// Blur radius in pixels.
+    #[serde(default = "shadow_blur")]
+    pub blur: f64,
+}
+
+impl Default for TextShadow {
+    fn default() -> Self {
+        TextShadow {
+            color: shadow_color(),
+            x: 0.0,
+            y: shadow_y(),
+            blur: shadow_blur(),
+        }
+    }
+}
+
+fn shadow_color() -> String {
+    "#000000b3".into()
+}
+fn shadow_y() -> f64 {
+    6.0
+}
+fn shadow_blur() -> f64 {
+    12.0
+}
+
+/// Outer glow: a blurred, coloured copy of the letters drawn below them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextGlow {
+    #[serde(default = "white")]
+    pub color: String,
+    /// Blur radius in pixels.
+    #[serde(default = "glow_radius")]
+    pub radius: f64,
+    /// 1 = normal, up to 4 for a neon look.
+    #[serde(default = "glow_strength")]
+    pub strength: f64,
+}
+
+impl Default for TextGlow {
+    fn default() -> Self {
+        TextGlow {
+            color: white(),
+            radius: glow_radius(),
+            strength: glow_strength(),
+        }
+    }
+}
+
+fn glow_radius() -> f64 {
+    24.0
+}
+fn glow_strength() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -501,6 +654,9 @@ impl TextStyle {
             uppercase: false,
             align: Align::Center,
             anim: None,
+            fill: None,
+            shadow: None,
+            glow: None,
         }
     }
 }
@@ -510,6 +666,10 @@ pub struct Marker {
     pub t: f64,
     #[serde(default)]
     pub label: String,
+    /// Written by a tool (`beats --mark`), which replaces its own markers
+    /// when it runs again. Markers you add yourself never have it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto: bool,
 }
 
 impl Default for Project {
@@ -568,10 +728,29 @@ impl Project {
             .map_err(|e| anyhow::anyhow!("{} is not a valid project: {e}", path.display()))
     }
 
-    /// Writes atomically (temp file + rename) so a crash never leaves half a project.
+    /// The JSON [`Project::save`] writes. Fails when it would not load back:
+    /// JSON has no NaN or infinity, so such a number would turn into null
+    /// and break the file.
+    pub fn to_file_json(&self) -> anyhow::Result<String> {
+        let json = self.to_json();
+        if let Err(e) = Self::from_json(&json) {
+            anyhow::bail!(
+                "not saved: the project would not load back ({e}). Usually a number is NaN or infinite, which a project file cannot hold: use finite numbers"
+            );
+        }
+        Ok(json)
+    }
+
+    /// Writes atomically (temp file + rename) so a crash never leaves half a
+    /// project; refuses a project that would not load back.
     pub fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
+        Self::write_file(path, &self.to_file_json()?)
+    }
+
+    /// Writes JSON from [`Project::to_file_json`] atomically.
+    pub fn write_file(path: &std::path::Path, json: &str) -> anyhow::Result<()> {
         let tmp = path.with_extension("fw.json.tmp");
-        std::fs::write(&tmp, self.to_json())?;
+        std::fs::write(&tmp, json)?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     }

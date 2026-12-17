@@ -1,0 +1,23 @@
+id = "deband"
+name = "Deband"
+kind = "effect"
+description = "Smooths the 8-bit steps in skies, walls and dark gradients and adds a little dither so they stay away. Real detail and hard edges are kept."
+tags = ["banding", "gradient", "dither", "smooth", "enhance"]
+[[param]]
+id = "threshold"
+label = "Threshold (8-bit steps smoothed away)"
+default = 2.0
+min = 0.0
+max = 16.0
+[[param]]
+id = "radius"
+label = "Radius (pixels)"
+default = 16.0
+min = 1.0
+max = 64.0
+[[param]]
+id = "dither"
+label = "Dither (8-bit steps)"
+default = 1.0
+min = 0.0
+max = 4.0

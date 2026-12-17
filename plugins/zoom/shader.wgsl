@@ -3,7 +3,7 @@ fn radial(uv: vec2<f32>, scale: f32, blur: f32, use_b: bool) -> vec4<f32> {
     var acc = vec4<f32>(0.0);
     for (var i = 0; i < 12; i = i + 1) {
         let s = scale * (1.0 - blur * f32(i) / 11.0);
-        let p = c + (uv - c) / s;
+        let p = fw_mirror(c + (uv - c) / s);
         if (use_b) {
             acc = acc + sample_b(p);
         } else {

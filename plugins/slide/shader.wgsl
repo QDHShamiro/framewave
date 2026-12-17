@@ -8,5 +8,5 @@ fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {
     if (in_a) {
         return sample_a(ua);
     }
-    return sample_b(ub);
+    return sample_b(fw_mirror(ub));
 }

@@ -10,7 +10,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, duck, edit, html, media, meta, motion_blur, pro, ramp, sound};
+use crate::{
+    ai, animate, camera, duck, edit, html, markers, media, meta, motion_blur, pro, ramp, setup,
+    shape, sound, sticker, vision,
+};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -56,6 +59,9 @@ tools! {
     Redo(edit::RedoArgs) => "redo", edit::redo;
     Add(edit::AddArgs) => "add", edit::add;
     Text(edit::TextArgs) => "text", edit::text;
+    Shape(shape::ShapeArgs) => "shape", shape::shape;
+    Sticker(sticker::StickerArgs) => "sticker", sticker::sticker;
+    Stickers(sticker::StickersArgs) => "stickers", sticker::stickers;
     Split(edit::SplitArgs) => "split", edit::split;
     Trim(edit::TrimArgs) => "trim", edit::trim;
     Move(edit::MoveArgs) => "move", edit::move_clip;
@@ -64,6 +70,8 @@ tools! {
     Set(edit::SetArgs) => "set", edit::set;
     Keyframe(edit::KeyframeArgs) => "keyframe", edit::keyframe;
     Animate(animate::AnimateArgs) => "animate", animate::animate;
+    Punch(camera::PunchArgs) => "punch", camera::punch;
+    Shake(camera::ShakeArgs) => "shake", camera::shake;
     MotionBlur(motion_blur::MotionBlurArgs) => "motion-blur", motion_blur::motion_blur;
     Ramp(ramp::RampArgs) => "ramp", ramp::ramp;
     Html(html::HtmlArgs) => "html", html::html;
@@ -88,15 +96,19 @@ tools! {
     CutWords(ai::CutWordsArgs) => "cut-words", ai::cut_words;
     Captions(ai::CaptionsArgs) => "captions", ai::captions;
     Beats(ai::BeatsArgs) => "beats", ai::beats;
+    Markers(markers::MarkersArgs) => "markers", markers::markers;
     Beatcut(ai::BeatcutArgs) => "beatcut", ai::beatcut;
     Reframe(ai::ReframeArgs) => "reframe", ai::reframe;
+    Face(vision::FaceArgs) => "face", vision::face;
     Look(ai::LookArgs) => "look", ai::look;
+    Enhance(crate::enhance::EnhanceArgs) => "enhance", crate::enhance::enhance;
     Social(ai::SocialArgs) => "social", ai::social;
     Plugins(meta::PluginsArgs) => "plugins", meta::plugins;
     PluginNew(meta::PluginNewArgs) => "plugin-new", meta::plugin_new;
     PluginCheck(meta::PluginCheckArgs) => "plugin-check", meta::plugin_check;
     Schema(meta::SchemaArgs) => "schema", meta::schema;
     Doctor(meta::DoctorArgs) => "doctor", meta::doctor;
+    Setup(setup::SetupArgs) => "setup", setup::setup;
 }
 
 /// Tool description = the doc comment of its argument struct.
@@ -121,7 +133,8 @@ fn definition<T: JsonSchema>(name: &str) -> Value {
     })
 }
 
-/// Tools that only look: they never change a project or write a file.
+/// Tools that only look: they never change a project (`frame` and `sheet`
+/// write a picture, `face` a cache next to it).
 pub const READ_ONLY: &[&str] = &[
     "info",
     "validate",
@@ -129,7 +142,8 @@ pub const READ_ONLY: &[&str] = &[
     "frame",
     "sheet",
     "transcript",
-    "beats",
+    "stickers",
+    "face",
     "loudness",
     "plugins",
     "plugin-check",
@@ -139,14 +153,16 @@ pub const READ_ONLY: &[&str] = &[
 
 /// MCP hints so clients can decide what needs a confirmation. Project edits
 /// are not destructive: every one of them can be undone. `render` may replace
-/// an existing output file. Nothing reaches the network.
+/// an existing output file. Only `setup` and `sticker` reach the network:
+/// `setup` downloads a checked model, `sticker` fetches emoji that are not
+/// built in.
 fn annotations(name: &str) -> Value {
     let read_only = READ_ONLY.contains(&name);
     json!({
         "readOnlyHint": read_only,
         "destructiveHint": name == "render",
         "idempotentHint": read_only,
-        "openWorldHint": false,
+        "openWorldHint": name == "setup" || name == "sticker",
     })
 }
 
