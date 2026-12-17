@@ -244,6 +244,7 @@ impl Browser {
                 "HTML layers need Microsoft Edge or Google Chrome; install one or set FRAMEWAVE_BROWSER"
             )
         })?;
+        sweep_profiles();
         let profile = tempfile::Builder::new().prefix("fw-html-").tempdir()?;
         let (mut child, port) = match launch(&exe, profile.path(), &[]) {
             // Some Linux systems block the Chrome sandbox (AppArmor on
@@ -388,6 +389,37 @@ impl Drop for Browser {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
+        }
+    }
+}
+
+/// Removes browser profiles left behind when Framewave was killed (an MCP
+/// client stopping the server, a crash). A profile counts as left behind
+/// when it is older than ten minutes and no browser answers on its port.
+fn sweep_profiles() {
+    let Ok(dir) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for e in dir.flatten() {
+        let path = e.path();
+        let fresh = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age < Duration::from_secs(600));
+        if fresh || !e.file_name().to_string_lossy().starts_with("fw-html-") {
+            continue;
+        }
+        let port = std::fs::read_to_string(path.join("DevToolsActivePort"))
+            .ok()
+            .and_then(|s| s.lines().next().and_then(|l| l.trim().parse::<u16>().ok()));
+        let alive = port.is_some_and(|p| {
+            TcpStream::connect_timeout(&([127, 0, 0, 1], p).into(), Duration::from_millis(200))
+                .is_ok()
+        });
+        if !alive {
+            let _ = std::fs::remove_dir_all(&path);
         }
     }
 }
