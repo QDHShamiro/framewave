@@ -66,7 +66,11 @@ fn onset_curve(samples: &[f32]) -> (Vec<f64>, Vec<f64>) {
     let frames = (samples.len() - N) / HOP + 1;
     let mut prev = vec![0f32; N / 2];
     let mut flux = Vec::with_capacity(frames);
+    let mut low = Vec::with_capacity(frames);
     let mut energy = Vec::with_capacity(frames);
+    // Bins below ~180 Hz: kick drums and bass notes mark the beat, while
+    // noisy hats light up every bin and would win the full-band flux.
+    let low_bins = (180.0 * N as f64 / RATE as f64).ceil() as usize;
     let mut buf = vec![Complex::new(0f32, 0f32); N];
     let mut scratch = vec![Complex::new(0f32, 0f32); fft.get_inplace_scratch_len()];
     for f in 0..frames {
@@ -75,28 +79,66 @@ fn onset_curve(samples: &[f32]) -> (Vec<f64>, Vec<f64>) {
             buf[i] = Complex::new(s[i] * window[i], 0.0);
         }
         fft.process_with_scratch(&mut buf, &mut scratch);
-        let mut sum = 0f64;
+        let (mut sum, mut bass) = (0f64, 0f64);
         for k in 1..N / 2 {
             let m = (1.0 + 100.0 * buf[k].norm()).ln();
-            sum += (m - prev[k]).max(0.0) as f64;
+            let d = (m - prev[k]).max(0.0) as f64;
+            sum += d;
+            if k <= low_bins {
+                bass += d;
+            }
             prev[k] = m;
         }
         flux.push(sum);
+        low.push(bass);
         energy.push((s.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / N as f64).sqrt());
     }
-    // Remove the slowly changing part so only hits remain, then normalise.
+    // Both bands count the same, so a song without kicks still works and
+    // a kick outweighs a hat that only shows up in the full band.
+    let (full, bass) = (hits(&flux), hits(&low));
+    let mut on: Vec<f64> = full.iter().zip(&bass).map(|(f, b)| f + b).collect();
+    normalise(&mut on);
+    (on, energy)
+}
+
+/// Removes the slowly changing part so only hits remain, then normalises.
+fn hits(flux: &[f64]) -> Vec<f64> {
     let w = (frame_rate() * 0.25) as usize;
-    let local: Vec<f64> = moving_avg(&flux, w);
+    let local: Vec<f64> = moving_avg(flux, w);
     let mut on: Vec<f64> = flux
         .iter()
         .zip(&local)
         .map(|(f, l)| (f - l).max(0.0))
         .collect();
-    let sd = (on.iter().map(|v| v * v).sum::<f64>() / on.len().max(1) as f64)
-        .sqrt()
-        .max(1e-9);
-    on.iter_mut().for_each(|v| *v /= sd);
-    (on, energy)
+    normalise(&mut on);
+    on
+}
+
+fn normalise(on: &mut [f64]) {
+    let sd = (on.iter().map(|v| v * v).sum::<f64>() / on.len().max(1) as f64).sqrt();
+    if sd > 1e-9 {
+        on.iter_mut().for_each(|v| *v /= sd);
+    }
+}
+
+/// Small Gaussian blur (sigma ~1 hop). A beat rarely lasts a whole number
+/// of hops (120 BPM = 21.5 hops), so sharp onsets would only line up at
+/// lags that happen to be near-integer and the wrong tempo could win.
+fn soften(on: &[f64]) -> Vec<f64> {
+    const K: [f64; 5] = [0.054, 0.242, 0.4, 0.242, 0.054];
+    (0..on.len())
+        .map(|i| {
+            K.iter()
+                .enumerate()
+                .filter_map(|(j, w)| {
+                    (i + j)
+                        .checked_sub(2)
+                        .and_then(|x| on.get(x))
+                        .map(|v| v * w)
+                })
+                .sum()
+        })
+        .collect()
 }
 
 fn moving_avg(v: &[f64], half: usize) -> Vec<f64> {
@@ -115,6 +157,8 @@ fn moving_avg(v: &[f64], half: usize) -> Vec<f64> {
 /// Beat period in frames. A log-normal prior around 120 BPM avoids
 /// picking half or double the tempo.
 fn tempo(on: &[f64]) -> f64 {
+    let soft = soften(on);
+    let on = &soft[..];
     let fr = frame_rate();
     let (lo, hi) = ((fr * 60.0 / 200.0) as usize, (fr * 60.0 / 60.0) as usize);
     let score = |lag: usize| -> f64 {
@@ -353,6 +397,54 @@ mod tests {
                 &b.beats[..4]
             );
             assert!(b.beats.len() as f64 > 19.0 / step);
+        }
+    }
+
+    /// A pop/EDM bar: kick on every beat, open hats on the off-beats,
+    /// quiet hats on every 16th and a bass line. Noise hats light up every
+    /// FFT bin, so they dominate the onset curve.
+    fn song(bpm: f64, secs: f64) -> Vec<f32> {
+        let step = 60.0 / bpm;
+        let mut seed = 7u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 9) as f64 / (1u32 << 23) as f64 * 2.0 - 1.0
+        };
+        (0..(secs * RATE as f64) as usize)
+            .map(|i| {
+                let t = i as f64 / RATE as f64;
+                let k = t % step;
+                let kick = (std::f64::consts::TAU * (45.0 + 140.0 * (-k * 28.0).exp()) * k).sin()
+                    * (-k * 7.0).exp();
+                let off = (t + step / 2.0) % step;
+                let six = (t + step / 4.0) % (step / 4.0);
+                let n = noise();
+                let hats = 0.12 * n * (-off * 45.0).exp() + 0.05 * n * (-six * 90.0).exp();
+                let bass = 0.18 * (std::f64::consts::TAU * 55.0 * t).sin();
+                (0.9 * kick + hats + bass) as f32
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sixteenth_hats_do_not_pull_the_tempo() {
+        for bpm in [100.0, 120.0, 128.0, 140.0] {
+            let b = analyze(&song(bpm, 30.0));
+            assert!((b.bpm - bpm).abs() < 1.5, "want {bpm}, got {}", b.bpm);
+            let step = 60.0 / bpm;
+            let on_kick = b
+                .beats
+                .iter()
+                .filter(|t| {
+                    let d = *t % step;
+                    d.min(step - d) < 0.05
+                })
+                .count();
+            assert!(
+                on_kick * 10 >= b.beats.len() * 9,
+                "{bpm}: beats off the kick {:?}",
+                &b.beats[..8]
+            );
         }
     }
 
