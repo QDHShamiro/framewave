@@ -52,6 +52,27 @@ fn cache() -> &'static Cache {
 pub fn probe(path: &Path) -> Result<MediaInfo> {
     let meta = std::fs::metadata(path)
         .with_context(|| format!("media file not found: {}", path.display()))?;
+    if crate::html::is_html_path(path) {
+        // Drawn by a browser at the canvas size; it has no length of its own.
+        return Ok(MediaInfo {
+            path: path.display().to_string(),
+            duration: 0.0,
+            has_video: true,
+            has_audio: false,
+            still: true,
+            width: 0,
+            height: 0,
+            fps: 0.0,
+            fps_exact: String::new(),
+            video_codec: Some("html".into()),
+            audio_codec: None,
+            sample_rate: 0,
+            channels: 0,
+            pix_fmt: None,
+            bit_rate: 0,
+            size_bytes: meta.len(),
+        });
+    }
     let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
     let key = path.to_path_buf();
     if let Some((m, s, info)) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key)

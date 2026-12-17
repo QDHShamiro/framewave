@@ -53,6 +53,8 @@ pub struct Renderer {
     /// Problems found while rendering (missing plugin, unreadable file...).
     pub warnings: BTreeSet<String>,
     canvas: (u32, u32),
+    /// Project size and frame rate (HTML pages are laid out at this size).
+    layout: (u32, u32, f64),
 }
 
 fn even(v: f64) -> u32 {
@@ -133,6 +135,7 @@ impl Renderer {
             opts,
             warnings: BTreeSet::new(),
             canvas: (2, 2),
+            layout: (2, 2, 30.0),
         })
     }
 
@@ -176,6 +179,11 @@ impl Renderer {
     ) -> Result<wgpu::Texture> {
         self.media.begin_frame();
         self.canvas = self.canvas_size(p);
+        self.layout = (
+            p.settings.width.max(2),
+            p.settings.height.max(2),
+            p.settings.fps,
+        );
         let (w, h) = self.canvas;
         if w > self.gpu.max_texture || h * 3 / 2 > self.gpu.max_texture {
             anyhow::bail!(
@@ -369,6 +377,15 @@ impl Renderer {
     }
 
     /// Media file to decode, its info and the decode size.
+    /// Size of a source before fitting; HTML pages have the project size.
+    fn native(&self, path: &Path, info: &fw_media::MediaInfo) -> (f64, f64) {
+        if fw_media::is_html_path(path) {
+            (self.layout.0 as f64, self.layout.1 as f64)
+        } else {
+            (info.width.max(2) as f64, info.height.max(2) as f64)
+        }
+    }
+
     fn media_plan(&mut self, c: &Clip) -> Option<(PathBuf, fw_media::MediaInfo, (u32, u32))> {
         let src = c.src.as_deref()?;
         let path = fw_media::resolve(&self.base, src);
@@ -381,7 +398,7 @@ impl Renderer {
             }
         };
         let (w, h) = self.canvas;
-        let native = (info.width.max(2) as f64, info.height.max(2) as f64);
+        let native = self.native(&path, &info);
         let base = fit_size(
             c.transform.fit,
             native,
@@ -489,9 +506,23 @@ impl Renderer {
                 let Some((path, info, size)) = self.media_plan(c) else {
                     return Ok(None);
                 };
-                let native = (info.width.max(2) as f64, info.height.max(2) as f64);
+                let native = self.native(&path, &info);
                 let base = fit_size(c.transform.fit, native, (w as f64, h as f64), s);
-                let tex = if info.still {
+                let tex = if fw_media::is_html_path(&path) {
+                    // Drawn at the size it shows, sharper when it zooms in.
+                    let (lw, lh, fps) = self.layout;
+                    let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
+                    let zoom = (base.0 / lw as f64 * grow).min(4096.0 / lw.max(lh) as f64);
+                    self.media.html(
+                        &self.gpu,
+                        &self.base,
+                        &path,
+                        (lw, lh),
+                        zoom,
+                        fps,
+                        c.source_time(t),
+                    )
+                } else if info.still {
                     self.media.image(&self.gpu, &path, size.0, size.1)
                 } else {
                     let src_t = c.source_time(t);

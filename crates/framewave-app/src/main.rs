@@ -196,7 +196,7 @@ async fn pick_media() -> Vec<String> {
             "Media",
             &[
                 "mp4", "mov", "mkv", "webm", "avi", "m4v", "mp3", "wav", "m4a", "flac", "ogg",
-                "png", "jpg", "jpeg", "webp",
+                "png", "jpg", "jpeg", "webp", "html", "htm",
             ],
         )
         .pick_files()

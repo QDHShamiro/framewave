@@ -17,7 +17,7 @@ framewave render clip.fw.json -o clip.mp4
 
 - **Fast on big files.** The GPU compositor plus hardware decode exports 4K→1080p at about 2× realtime on a GTX 1060. 4K+ footage gets 540p proxies automatically for previews.
 - **Any size and direction.** Landscape, 9:16, 1:1, 4:5 and 4K presets, or any custom size. `reframe` turns a landscape video into a vertical one and follows the action.
-- **Made for AI agents.** 43 tools, each with a JSON schema. `info` prints the timeline as short text instead of big JSON. `frame` and `sheet` send images back so the agent can see its edit. Errors tell the agent what to do next. In our test, Claude Haiku edited a talking-head video to a finished vertical clip in 16 steps.
+- **Made for AI agents.** 44 tools, each with a JSON schema. `info` prints the timeline as short text instead of big JSON. `frame` and `sheet` send images back so the agent can see its edit. Errors tell the agent what to do next. In our test, Claude Haiku edited a talking-head video to a finished vertical clip in 16 steps.
 - **Smart edits that run offline:**
   - cut pauses (`silence`)
   - edit by text (`transcribe`, then `cut-words`, including filler words)
@@ -29,6 +29,7 @@ framewave render clip.fw.json -o clip.mp4
 - **One-click animations like CapCut.** 18 in/out presets (pop, slide, whip, drop, bounce, wipe, blur...), 8 loops (pulse, float, wiggle, shake...) and 6 text animations (typewriter, word by word, pop, karaoke). `animate clip.fw.json c1 --in pop --loop pulse --text karaoke`. They stack on top of keyframes.
 - **After Effects tools.** Masks (rectangle or ellipse, soft edge, round corners, invert), green screen keying with spill removal, luma key, and 13 blend modes (overlay, soft light, hard light, darken, lighten, difference, exclusion, color dodge, color burn, plus add, screen, multiply). Speed ramps like CapCut's curves: `ramp clip.fw.json c1 montage` (also hero, bullet, flash_in, flash_out, speed_up, slow_down, jump_cut) keeps the same footage, changes the clip length and moves later clips along.
 - **Pro edits.** `slip` shows other footage in the same spot, `roll` moves the cut between two clips, `style` copies the look of one clip to others (like paste attributes), and `detach` puts the sound of a video on its own track for J and L cuts.
+- **HTML/CSS layers.** `html --code '<div class="card">…</div>'` (or `--file page.html`) puts a web page on the timeline: titles, lower thirds, charts, cards. Edge or Chrome draws it headless on a transparent background at the canvas size, CSS animations play frame by frame on the timeline, and a page can define `window.fwSeek(t)` for its own JavaScript timeline. Frames are cached in `.framewave/html`, so the second render is quick. Animate, blend and style the layer like any clip.
 - **Plugins are one folder.** An effect or transition is a `plugin.toml` plus a WGSL shader. Drop the folder in and it works, with no rebuild. 18 are built in: blur, glow, grade, grain, glitch, shake, zoom, whip, wipe, flash, and more.
 
 ## Install
@@ -59,7 +60,7 @@ Framewave was about 11× faster. Measured on a Windows 11 PC with a GTX 1060. Hy
 
 ## Desktop app
 
-The app plays the timeline with sound, and you edit it with the mouse: drag clips to move them, drag their edges to trim, <kbd>S</kbd> splits at the playhead. Video clips show thumbnails of their frames. The inspector edits a clip's position, size, rotation, opacity, speed and speed ramp, blend mode (13 modes), sound, effects and transitions. Every value has a ◆ button like the stopwatch in After Effects: it sets a keyframe at the playhead, and moving the slider on an animated value writes a new key. Pick a curve per key (ease in/out, sine, back, expo, bounce, elastic, hold); ◀ ▶ jump between keys, and the selected clip shows its keys as diamonds on the timeline. The **Animation** panel has In, Out, Loop and Text tabs: hover a tile to see the preset, click it to use it, click again to remove it. **Copy style** and **Paste style** move a whole look from one clip to another, and **Detach audio** puts a video's sound on its own track. The **AI edit** menu runs the smart edits (silence, captions, vertical, social, and the clean, velocity, montage and cinematic looks). Drop a video on the window to start.
+The app plays the timeline with sound, and you edit it with the mouse: drag clips to move them, drag their edges to trim, <kbd>S</kbd> splits at the playhead. Video clips show thumbnails of their frames. The inspector edits a clip's position, size, rotation, opacity, speed and speed ramp, blend mode (13 modes), sound, effects and transitions. Every value has a ◆ button like the stopwatch in After Effects: it sets a keyframe at the playhead, and moving the slider on an animated value writes a new key. Pick a curve per key (ease in/out, sine, back, expo, bounce, elastic, hold); ◀ ▶ jump between keys, and the selected clip shows its keys as diamonds on the timeline. The **Animation** panel has In, Out, Loop and Text tabs: hover a tile to see the preset, click it to use it, click again to remove it. **Copy style** and **Paste style** move a whole look from one clip to another, and **Detach audio** puts a video's sound on its own track. The **AI edit** menu runs the smart edits (silence, captions, vertical, social, and the clean, velocity, montage and cinematic looks). **Add media** also takes `.html` pages. Drop a video on the window to start.
 
 The app uses the same tools as the CLI and the AI agents. So you can let Claude or Codex edit over MCP while the app is open, and every edit shows up live. Undo works for both.
 
@@ -112,7 +113,7 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Group | Commands |
 |---|---|
 | Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
-| Edit | `add`, `text`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `effect`, `transition`, `apply` (many ops at once) |
+| Edit | `add`, `text`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
 | Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `beatcut`, `reframe`, `look`, `social` |
 | Plugins | `plugins`, `plugin-new`, `plugin-check`, `doctor` |

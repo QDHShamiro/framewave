@@ -5,6 +5,7 @@
 pub mod audio;
 pub mod decode;
 pub mod encode;
+pub mod html;
 pub mod probe;
 pub mod proc;
 pub mod proxy;
@@ -12,6 +13,7 @@ pub mod proxy;
 pub use audio::{Mixer, decode_mono, resolve};
 pub use decode::{Frame, PixelFormat, VideoReader, decode_image, frame_len};
 pub use encode::{Codec, EncodeOptions, Encoder, encoder_works, fps_str};
+pub use html::{HtmlRenderer, find_browser, is_html_path};
 pub use probe::{MediaInfo, is_image_path, probe};
 
 /// Short report of what this PC's ffmpeg can do (for `framewave doctor`).
