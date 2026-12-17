@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp};
+use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp, sticker};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -56,6 +56,8 @@ tools! {
     Redo(edit::RedoArgs) => "redo", edit::redo;
     Add(edit::AddArgs) => "add", edit::add;
     Text(edit::TextArgs) => "text", edit::text;
+    Sticker(sticker::StickerArgs) => "sticker", sticker::sticker;
+    Stickers(sticker::StickersArgs) => "stickers", sticker::stickers;
     Split(edit::SplitArgs) => "split", edit::split;
     Trim(edit::TrimArgs) => "trim", edit::trim;
     Move(edit::MoveArgs) => "move", edit::move_clip;
@@ -127,6 +129,7 @@ pub const READ_ONLY: &[&str] = &[
     "sheet",
     "transcript",
     "beats",
+    "stickers",
     "plugins",
     "plugin-check",
     "schema",
@@ -135,14 +138,15 @@ pub const READ_ONLY: &[&str] = &[
 
 /// MCP hints so clients can decide what needs a confirmation. Project edits
 /// are not destructive: every one of them can be undone. `render` may replace
-/// an existing output file. Nothing reaches the network.
+/// an existing output file. Only `sticker` reaches the network: it fetches
+/// emoji that are not built in.
 fn annotations(name: &str) -> Value {
     let read_only = READ_ONLY.contains(&name);
     json!({
         "readOnlyHint": read_only,
         "destructiveHint": name == "render",
         "idempotentHint": read_only,
-        "openWorldHint": false,
+        "openWorldHint": name == "sticker",
     })
 }
 

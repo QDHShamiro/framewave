@@ -153,11 +153,11 @@ mod tests {
         assert!(!hint("add", "readOnlyHint"));
         assert!(!hint("delete", "destructiveHint"), "edits can be undone");
         assert!(hint("render", "destructiveHint"));
-        assert!(
-            tools
-                .iter()
-                .all(|t| t["annotations"]["openWorldHint"] == false)
-        );
+        // Only `sticker` goes online, for emoji that are not built in.
+        for t in &tools {
+            let online = t["name"] == "sticker";
+            assert_eq!(t["annotations"]["openWorldHint"], online, "{}", t["name"]);
+        }
     }
 
     #[test]

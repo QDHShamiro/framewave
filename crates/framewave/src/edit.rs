@@ -211,6 +211,11 @@ struct AddOpts {
     from: f64,
     duration: Option<f64>,
     name: Option<String>,
+    /// Pixels from the canvas centre.
+    x: Option<f64>,
+    y: Option<f64>,
+    /// 1 = fitted to the canvas.
+    scale: Option<f64>,
 }
 
 /// Puts one media file on the timeline. Audio-only files go on an audio
@@ -278,8 +283,34 @@ fn add_media(ed: &mut Editor, base: &Path, media: &Path, o: &AddOpts) -> Result<
     );
     clip.in_point = o.from;
     clip.name = o.name.clone();
+    place(&mut clip, o, info.has_video, media)?;
     merge(&mut out, ed.edit(&[Op::AddClip { track, clip }])?);
     Ok(out)
+}
+
+/// Puts a new clip at `--x`/`--y` with size `--scale`.
+fn place(clip: &mut Clip, o: &AddOpts, has_video: bool, media: &Path) -> Result<()> {
+    if [o.x, o.y, o.scale].iter().any(Option::is_some) && !has_video {
+        bail!(
+            "{} has no picture, so --x, --y and --scale do not apply; leave them out",
+            media.display()
+        );
+    }
+    if let Some(v) = [o.x, o.y].into_iter().flatten().find(|v| !v.is_finite()) {
+        bail!("position {v} is not allowed; use pixels from the canvas centre, like 200 or -150");
+    }
+    if let Some(s) = o.scale.filter(|s| !(s.is_finite() && *s > 0.0)) {
+        bail!(
+            "scale {s} is not allowed; use a number above 0 (1 = fitted to the canvas, 0.5 = half)"
+        );
+    }
+    let t = &mut clip.transform;
+    for (anim, v) in [(&mut t.x, o.x), (&mut t.y, o.y), (&mut t.scale, o.scale)] {
+        if let Some(v) = v {
+            *anim = Anim::Const(v);
+        }
+    }
+    Ok(())
 }
 
 fn merge(a: &mut Applied, b: Applied) {
@@ -311,6 +342,15 @@ pub struct AddArgs {
     /// Clip label shown in `info`.
     #[arg(long)]
     pub name: Option<String>,
+    /// Pixels right of the canvas centre (negative = left).
+    #[arg(long)]
+    pub x: Option<f64>,
+    /// Pixels below the canvas centre (negative = higher).
+    #[arg(long)]
+    pub y: Option<f64>,
+    /// Size: 1 = fitted to the canvas, 0.5 = half.
+    #[arg(long)]
+    pub scale: Option<f64>,
 }
 
 pub fn add(a: AddArgs) -> Result<Value> {
@@ -321,6 +361,9 @@ pub fn add(a: AddArgs) -> Result<Value> {
         from: a.from.unwrap_or(0.0),
         duration: a.duration,
         name: a.name,
+        x: a.x,
+        y: a.y,
+        scale: a.scale,
     };
     let label = format!("add {}", a.media.display());
     let applied = doc.with(&label, |ed, base| add_media(ed, base, &a.media, &o))?;

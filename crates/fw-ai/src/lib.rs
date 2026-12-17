@@ -10,6 +10,7 @@ pub mod looks;
 pub mod reframe;
 pub mod silence;
 pub mod social;
+pub mod stickers;
 pub mod transcript;
 
 use std::path::Path;

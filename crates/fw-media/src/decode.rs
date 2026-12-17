@@ -62,7 +62,11 @@ fn scale_filter(w: u32, h: u32, fmt: PixelFormat, fps: Option<f64>) -> String {
 }
 
 /// Decodes one picture (image file, or a video frame at `t`) as RGBA.
+/// SVGs are drawn by resvg at exactly `w`x`h`, without FFmpeg.
 pub fn decode_image(path: &Path, w: u32, h: u32, t: f64) -> Result<Frame> {
+    if crate::svg::is_svg_path(path) {
+        return crate::svg::decode(path, w, h, t);
+    }
     let mut cmd = proc::ffmpeg();
     if t > 0.0 {
         cmd.args(["-ss", &proc::ts(t)]);

@@ -488,9 +488,14 @@ impl Renderer {
             (w as f64, h as f64),
             self.opts.scale,
         );
-        let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
-        let k = ((base.0 * grow) / native.0).min(1.0);
-        let size = (even(native.0 * k), even(native.1 * k));
+        let size = if fw_media::svg::is_svg_path(&path) {
+            // Vectors are drawn at the size they show, even when small.
+            fw_media::svg::draw_size(base, &c.transform.scale)
+        } else {
+            let grow = c.transform.scale.max_value().clamp(1.0, 4.0);
+            let k = ((base.0 * grow) / native.0).min(1.0);
+            (even(native.0 * k), even(native.1 * k))
+        };
         let mut decode = path.clone();
         if self.opts.proxies && !info.still {
             let proxy = fw_media::proxy::proxy_path(&self.base, &path);
