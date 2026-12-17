@@ -276,3 +276,97 @@ fn karaoke_text_renders_highlight() {
     assert!(yellow(&mut r, 1.5) > 100);
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
+
+/// Background colour `bg` with one full-frame colour clip on top using
+/// `blend`; returns the centre pixel.
+fn blended(r: &mut Renderer, bg: &str, top: &str, blend: &str) -> [u8; 4] {
+    let p = project(&format!(
+        r##"{{"settings":{{"width":32,"height":18,"fps":30}},"tracks":[
+          {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":1,"color":"{bg}"}}]}},
+          {{"id":"v2","kind":"video","clips":[{{"start":0,"duration":1,"color":"{top}","blend":"{blend}"}}]}}]}}"##
+    ));
+    let (w, _, data) = r.frame_rgba(&p, 0.5).unwrap();
+    px(&data, w, 16, 9)
+}
+
+#[test]
+fn blend_modes_mix_with_the_canvas() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    let bg = "#804020";
+    let cases = [
+        ("difference", "#ffffff", [127, 191, 223, 255]),
+        ("exclusion", "#ffffff", [127, 191, 223, 255]),
+        ("darken", "#606060", [96, 64, 32, 255]),
+        ("lighten", "#606060", [128, 96, 96, 255]),
+        ("hard_light", "#000000", [0, 0, 0, 255]),
+        ("color_dodge", "#000000", [128, 64, 32, 255]),
+        ("color_burn", "#ffffff", [128, 64, 32, 255]),
+        ("overlay", "#ffffff", [255, 129, 65, 255]),
+        ("soft_light", "#808080", [128, 64, 32, 255]),
+    ];
+    for (mode, top, want) in cases {
+        let got = blended(&mut r, bg, top, mode);
+        assert!(near(got, want, 3), "{mode}: {got:?} want {want:?}");
+    }
+    // The old fixed-function modes still work next to the shader ones.
+    assert!(near(
+        blended(&mut r, bg, "#ffffff", "multiply"),
+        [128, 64, 32, 255],
+        2
+    ));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn mask_and_keys_cut_out_the_layer() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    let on_red = |fx: &str, color: &str| {
+        project(&format!(
+            r##"{{"settings":{{"width":64,"height":36,"fps":30}},"tracks":[
+              {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":1,"color":"#ff0000"}}]}},
+              {{"id":"v2","kind":"video","clips":[{{"start":0,"duration":1,"color":"{color}","effects":[{fx}]}}]}}]}}"##
+        ))
+    };
+    let red = [255, 0, 0, 255];
+    // Green screen keyed out: red shows through.
+    let (w, _, d) = r
+        .frame_rgba(&on_red(r#"{"plugin":"chroma_key"}"#, "#00ff00"), 0.5)
+        .unwrap();
+    assert!(
+        near(px(&d, w, 32, 18), red, 3),
+        "green {:?}",
+        px(&d, w, 32, 18)
+    );
+    // A skin tone stays.
+    let (w, _, d) = r
+        .frame_rgba(&on_red(r#"{"plugin":"chroma_key"}"#, "#e0a080"), 0.5)
+        .unwrap();
+    assert!(
+        near(px(&d, w, 32, 18), [224, 160, 128, 255], 4),
+        "skin {:?}",
+        px(&d, w, 32, 18)
+    );
+    // Black keyed out by luma.
+    let (w, _, d) = r
+        .frame_rgba(&on_red(r#"{"plugin":"luma_key"}"#, "#000000"), 0.5)
+        .unwrap();
+    assert!(near(px(&d, w, 32, 18), red, 3));
+    // Ellipse mask: blue inside, red in the corner; inverted the other way.
+    let mask = r#"{"plugin":"mask","params":{"shape":1,"width":0.5,"height":0.5}}"#;
+    let (w, _, d) = r.frame_rgba(&on_red(mask, "#0000ff"), 0.5).unwrap();
+    assert!(near(px(&d, w, 32, 18), [0, 0, 255, 255], 3));
+    assert!(near(px(&d, w, 2, 2), red, 3));
+    let inv = r#"{"plugin":"mask","params":{"shape":1,"width":0.5,"height":0.5,"invert":1}}"#;
+    let (w, _, d) = r.frame_rgba(&on_red(inv, "#0000ff"), 0.5).unwrap();
+    assert!(near(px(&d, w, 32, 18), red, 3));
+    assert!(near(px(&d, w, 2, 2), [0, 0, 255, 255], 3));
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}

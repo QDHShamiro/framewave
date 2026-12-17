@@ -623,6 +623,10 @@ impl Renderer {
         blend: Option<Blend>,
     ) {
         let ts = target.size();
+        if let Some(mode) = blend.and_then(|b| b.shader_mode()) {
+            self.composite_mixed(enc, src, target, [size, center], rot, opacity, crop, mode);
+            return;
+        }
         let u: [f32; 12] = [
             ts.width as f32,
             ts.height as f32,
@@ -648,6 +652,56 @@ impl Renderer {
             ],
         );
         pass(enc, target, self.pipes.composite(blend), &bg, None);
+    }
+
+    /// Composite with a blend mode the GPU blend state can't do: copy the
+    /// canvas, then mix layer and copy in the blend shader.
+    #[allow(clippy::too_many_arguments)]
+    fn composite_mixed(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        src: &wgpu::Texture,
+        target: &wgpu::Texture,
+        [size, center]: [[f64; 2]; 2],
+        rot: f64,
+        opacity: f64,
+        crop: [f64; 4],
+        mode: u32,
+    ) {
+        let ts = target.size();
+        let back = self.pool.take(&self.gpu, ts.width, ts.height, RGBA);
+        enc.copy_texture_to_texture(target.as_image_copy(), back.as_image_copy(), ts);
+        let f: [f32; 12] = [
+            ts.width as f32,
+            ts.height as f32,
+            size[0] as f32,
+            size[1] as f32,
+            center[0] as f32,
+            center[1] as f32,
+            rot as f32,
+            opacity.clamp(0.0, 1.0) as f32,
+            crop[0] as f32,
+            crop[1] as f32,
+            crop[2] as f32,
+            crop[3] as f32,
+        ];
+        let mut u = [0u32; 16];
+        for (d, v) in u.iter_mut().zip(f) {
+            *d = v.to_bits();
+        }
+        u[12] = mode;
+        let (ub, uo) = self.arena.push(&self.gpu, bytemuck::cast_slice(&u));
+        let bg = bind_group(
+            &self.gpu,
+            &self.pipes.blend_layout,
+            &[
+                Res::Uni(&ub, uo, 64),
+                Res::Tex(src),
+                Res::Samp(&self.pipes.sampler),
+                Res::Tex(&back),
+            ],
+        );
+        pass(enc, target, &self.pipes.blend, &bg, None);
     }
 
     /// The frame at `t` as RGBA bytes (width, height, pixels).

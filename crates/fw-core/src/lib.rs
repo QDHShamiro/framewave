@@ -6,6 +6,7 @@ pub mod editor;
 pub mod model;
 pub mod motion;
 pub mod ops;
+pub mod ramp;
 pub mod summary;
 pub mod text_motion;
 pub mod validate;
@@ -15,6 +16,7 @@ pub use editor::Editor;
 pub use model::*;
 pub use motion::{Animate, Loop, LoopStep, Motion, Pose, Step};
 pub use ops::{Applied, Op, apply, apply_all, delete_range, delete_ranges, split};
+pub use ramp::{Ramp, ramp_keep_source};
 pub use text_motion::{GlyphLook, TextAnim, TextMotion};
 pub use validate::{Issue, Level, parse_color, validate};
 

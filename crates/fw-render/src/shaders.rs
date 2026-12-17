@@ -59,6 +59,97 @@ struct C {
 }
 "#;
 
+/// Like COMPOSITE, but mixes with a copy of the canvas (`back`) using one of
+/// the separable blend modes from the W3C compositing spec. The pass replaces
+/// the target, so it writes the finished mix.
+pub const BLEND: &str = r#"
+struct C {
+    canvas: vec2<f32>,
+    size: vec2<f32>,
+    center: vec2<f32>,
+    rot: f32,
+    opacity: f32,
+    crop: vec4<f32>,
+    mode: u32,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+};
+@group(0) @binding(0) var<uniform> c: C;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var back: texture_2d<f32>;
+
+fn soft_d(b: f32) -> f32 {
+    if (b <= 0.25) {
+        return ((16.0 * b - 12.0) * b + 4.0) * b;
+    }
+    return sqrt(b);
+}
+
+fn mix1(m: u32, b: f32, s: f32) -> f32 {
+    switch m {
+        // overlay = hard light with the layers swapped
+        case 0u: {
+            if (b <= 0.5) { return 2.0 * s * b; }
+            return 1.0 - 2.0 * (1.0 - s) * (1.0 - b);
+        }
+        case 1u: {
+            if (s <= 0.5) { return b - (1.0 - 2.0 * s) * b * (1.0 - b); }
+            return b + (2.0 * s - 1.0) * (soft_d(b) - b);
+        }
+        case 2u: {
+            if (s <= 0.5) { return 2.0 * s * b; }
+            return 1.0 - 2.0 * (1.0 - s) * (1.0 - b);
+        }
+        case 3u: { return min(b, s); }
+        case 4u: { return max(b, s); }
+        case 5u: { return abs(b - s); }
+        case 6u: { return b + s - 2.0 * b * s; }
+        case 7u: {
+            if (b <= 0.0) { return 0.0; }
+            if (s >= 1.0) { return 1.0; }
+            return min(1.0, b / (1.0 - s));
+        }
+        default: {
+            if (b >= 1.0) { return 1.0; }
+            if (s <= 0.0) { return 0.0; }
+            return 1.0 - min(1.0, (1.0 - b) / s);
+        }
+    }
+}
+
+@fragment fn fs(v: VOut) -> @location(0) vec4<f32> {
+    let d = v.pos.xy - c.center;
+    let cs = cos(c.rot);
+    let sn = sin(c.rot);
+    let l = vec2<f32>(d.x * cs + d.y * sn, -d.x * sn + d.y * cs);
+    let uv = l / c.size + vec2<f32>(0.5);
+    let lo = c.crop.xy;
+    let hi = vec2<f32>(1.0) - c.crop.zw;
+    let e = min(uv - lo, hi - uv) * c.size;
+    let cov = clamp(min(e.x, e.y) + 0.5, 0.0, 1.0);
+    if (cov <= 0.0) {
+        discard;
+    }
+    let src = textureSampleLevel(tex, samp, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0) * (c.opacity * cov);
+    let dst = textureLoad(back, vec2<i32>(v.pos.xy), 0);
+    let sa = src.a;
+    let da = dst.a;
+    if (sa <= 0.0001) {
+        return dst;
+    }
+    let s = src.rgb / sa;
+    var b = vec3<f32>(0.0);
+    if (da > 0.0001) {
+        b = clamp(dst.rgb / da, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    let m = vec3<f32>(mix1(c.mode, b.r, s.r), mix1(c.mode, b.g, s.g), mix1(c.mode, b.b, s.b));
+    let rgb = (1.0 - da) * src.rgb + (1.0 - sa) * dst.rgb + sa * da * m;
+    return vec4<f32>(rgb, sa + da - sa * da);
+}
+"#;
+
 /// Packs the RGBA canvas into one I420 image (Y rows, then U, then V)
 /// in an R8 texture of size w x h*3/2, ready for the encoder.
 pub const PACK: &str = r#"

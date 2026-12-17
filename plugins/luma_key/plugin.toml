@@ -1,0 +1,23 @@
+id = "luma_key"
+name = "Luma key"
+kind = "effect"
+description = "Makes dark (or bright) parts see-through, e.g. fire or light leaks on black."
+tags = ["key", "black", "white", "transparent", "overlay", "after effects"]
+[[param]]
+id = "threshold"
+label = "Threshold"
+default = 0.15
+min = 0.0
+max = 1.0
+[[param]]
+id = "softness"
+label = "Softness"
+default = 0.1
+min = 0.0
+max = 1.0
+[[param]]
+id = "invert"
+label = "Key out bright parts (0 or 1)"
+default = 0.0
+min = 0.0
+max = 1.0

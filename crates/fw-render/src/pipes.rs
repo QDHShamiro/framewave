@@ -106,6 +106,8 @@ fn blend_state(b: Option<Blend>) -> Option<wgpu::BlendState> {
             color: comp(F::Dst, F::OneMinusSrcAlpha),
             alpha,
         },
+        // The rest is mixed in the blend shader, which writes the result.
+        _ => return None,
     })
 }
 
@@ -165,6 +167,8 @@ pub struct Pipes {
     pub yuv: wgpu::RenderPipeline,
     pub comp_layout: wgpu::BindGroupLayout,
     comp: [wgpu::RenderPipeline; 5],
+    pub blend_layout: wgpu::BindGroupLayout,
+    pub blend: wgpu::RenderPipeline,
     pub pack_layout: wgpu::BindGroupLayout,
     pub pack: wgpu::RenderPipeline,
     pub plugin_layout: wgpu::BindGroupLayout,
@@ -190,6 +194,8 @@ impl Pipes {
         let yuv_layout = layout(&[tex_entry(0), tex_entry(1), tex_entry(2), samp_entry(3)]);
         let comp_layout = layout(&[uni_entry(0), tex_entry(1), samp_entry(2)]);
         let pack_layout = layout(&[uni_entry(0), tex_entry(1), samp_entry(2)]);
+        let blend_layout = layout(&[uni_entry(0), tex_entry(1), samp_entry(2), tex_entry(3)]);
+        let blend_src = format!("{}{}", shaders::VS, shaders::BLEND);
         let plugin_layout = layout(&[
             uni_entry(0),
             uni_entry(1),
@@ -210,6 +216,8 @@ impl Pipes {
                 cp(Some(Blend::Multiply)),
                 cp(None),
             ],
+            blend: pipeline(gpu, &blend_src, &blend_layout, "vs", "fs", RGBA, None),
+            blend_layout,
             pack: pipeline(gpu, &pack_src, &pack_layout, "vs", "fs", R8, None),
             sampler,
             yuv_layout,
@@ -227,7 +235,7 @@ impl Pipes {
             Some(Blend::Add) => &self.comp[1],
             Some(Blend::Screen) => &self.comp[2],
             Some(Blend::Multiply) => &self.comp[3],
-            None => &self.comp[4],
+            Some(_) | None => &self.comp[4],
         }
     }
 

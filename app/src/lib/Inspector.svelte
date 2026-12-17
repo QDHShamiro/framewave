@@ -7,13 +7,21 @@
   const sel = $derived(selectedClip());
   const effects = $derived(app.plugins.filter((p) => p.kind === "effect"));
   const transitions = $derived(app.plugins.filter((p) => p.kind === "transition"));
-  const BLENDS = ["normal", "add", "screen", "multiply"];
+  const BLENDS = [
+    "normal", "add", "screen", "multiply", "overlay", "soft_light", "hard_light",
+    "darken", "lighten", "difference", "exclusion", "color_dodge", "color_burn",
+  ];
+  const RAMPS = ["montage", "hero", "bullet", "flash_in", "flash_out", "speed_up", "slow_down"];
   let addFx = $state("");
   let addTr = $state("");
 
   /** One `set` edit: a single undo step, run when an input is committed. */
   function set(path: string, value: unknown) {
     if (sel) void run("set", { clip: sel.clip.id, path, value });
+  }
+  /** Speed curve preset; keeps the same footage, so the length changes. */
+  function ramp(preset: string) {
+    if (sel && preset) void run("ramp", { clip: sel.clip.id, preset });
   }
   function numIn(path: string) {
     return (e: Event) => {
@@ -83,6 +91,13 @@
       <AnimField clip={c} path="transform.opacity" label="Opacity" min={0} max={1} fallback={1} show={(v) => `${Math.round(v * 100)}%`} />
       {#if c.src}
         <AnimField clip={c} path="speed" label="Speed" min={0.1} max={4} step={0.05} fallback={1} show={(v) => `${v.toFixed(2)}×`} />
+        <label>Speed ramp
+          <select class="ramp" value="" onchange={(e) => { ramp(e.currentTarget.value); e.currentTarget.value = ""; }}>
+            <option value="">Pick a curve…</option>
+            {#each RAMPS as r (r)}<option value={r}>{r.replace("_", " ")}</option>{/each}
+            <option value="none">Back to 1×</option>
+          </select>
+        </label>
       {/if}
       <label>Blend
         <select value={c.blend ?? "normal"} onchange={(e) => set("blend", e.currentTarget.value)}>
