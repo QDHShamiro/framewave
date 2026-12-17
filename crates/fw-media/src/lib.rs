@@ -3,6 +3,7 @@
 //! works, and a broken file can never crash the editor.
 
 pub mod audio;
+pub mod bake;
 pub mod decode;
 pub mod encode;
 pub mod fetch;

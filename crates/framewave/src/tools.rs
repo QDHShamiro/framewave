@@ -94,6 +94,7 @@ tools! {
     Reframe(ai::ReframeArgs) => "reframe", ai::reframe;
     Face(vision::FaceArgs) => "face", vision::face;
     Look(ai::LookArgs) => "look", ai::look;
+    Enhance(crate::enhance::EnhanceArgs) => "enhance", crate::enhance::enhance;
     Social(ai::SocialArgs) => "social", ai::social;
     Plugins(meta::PluginsArgs) => "plugins", meta::plugins;
     PluginNew(meta::PluginNewArgs) => "plugin-new", meta::plugin_new;

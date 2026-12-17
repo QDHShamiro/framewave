@@ -205,8 +205,36 @@ pub struct Clip {
     /// even when the project has it off. Unset = like the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion_blur: Option<bool>,
+    /// Set by `enhance`: the original media and what was done to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enhance: Option<Enhance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+/// What `enhance` did to a clip, so it can run again from the original
+/// media or be undone exactly with `enhance --off`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Enhance {
+    /// The original media file.
+    pub source: String,
+    /// Where the baked copy starts in the original file, in seconds. The
+    /// original `in` is `in + offset`.
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub offset: f64,
+    /// Length of the baked copy in seconds (0 = nothing baked, `src` is
+    /// still the original).
+    #[serde(default, skip_serializing_if = "is_zero_f")]
+    pub length: f64,
+    /// Steps applied, like `denoise:light`, `stabilize`, `levels` or `audio:clean`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// The settings the steps came from, so a re-run can start from them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, serde_json::Value>,
+    /// Cache key of the baked copy (empty when nothing was baked).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hash: String,
 }
 
 impl Clip {
@@ -232,6 +260,7 @@ impl Clip {
             blend: Blend::Normal,
             animate: Animate::default(),
             motion_blur: None,
+            enhance: None,
             name: None,
         }
     }
