@@ -16,7 +16,7 @@ const INSTRUCTIONS: &str = "Framewave edits videos through a project file (*.fw.
 Times are seconds. Media paths are relative to the project folder. Work loop: \
 1) `new` with the media (or `info` on an existing project) - `info` is a short \
 text view, read it instead of the JSON. 2) Edit with the small tools (split, trim, \
-cut, text, effect, transition) or many ops at once with `apply`. Smart helpers: \
+cut, text, shape, effect, transition) or many ops at once with `apply`. Smart helpers: \
 silence, transcribe + cut-words, captions, reframe (vertical), beats, beatcut, \
 look, social (all-in-one). 3) Check with `sheet` (one image of the whole edit) or \
 `frame` before rendering. 4) `render`. Every edit can be undone with `undo`.";
@@ -153,9 +153,10 @@ mod tests {
         assert!(!hint("add", "readOnlyHint"));
         assert!(!hint("delete", "destructiveHint"), "edits can be undone");
         assert!(hint("render", "destructiveHint"));
-        // Only `sticker` goes online, for emoji that are not built in.
+        // Only `setup` (checked model downloads) and `sticker` (emoji that
+        // are not built in) go online.
         for t in &tools {
-            let online = t["name"] == "sticker";
+            let online = t["name"] == "setup" || t["name"] == "sticker";
             assert_eq!(t["annotations"]["openWorldHint"], online, "{}", t["name"]);
         }
     }

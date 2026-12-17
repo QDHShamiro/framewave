@@ -10,7 +10,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp, sticker};
+use crate::{
+    ai, animate, edit, html, media, meta, motion_blur, pro, ramp, setup, shape, sticker, vision,
+};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -56,6 +58,7 @@ tools! {
     Redo(edit::RedoArgs) => "redo", edit::redo;
     Add(edit::AddArgs) => "add", edit::add;
     Text(edit::TextArgs) => "text", edit::text;
+    Shape(shape::ShapeArgs) => "shape", shape::shape;
     Sticker(sticker::StickerArgs) => "sticker", sticker::sticker;
     Stickers(sticker::StickersArgs) => "stickers", sticker::stickers;
     Split(edit::SplitArgs) => "split", edit::split;
@@ -89,6 +92,7 @@ tools! {
     Beats(ai::BeatsArgs) => "beats", ai::beats;
     Beatcut(ai::BeatcutArgs) => "beatcut", ai::beatcut;
     Reframe(ai::ReframeArgs) => "reframe", ai::reframe;
+    Face(vision::FaceArgs) => "face", vision::face;
     Look(ai::LookArgs) => "look", ai::look;
     Social(ai::SocialArgs) => "social", ai::social;
     Plugins(meta::PluginsArgs) => "plugins", meta::plugins;
@@ -96,6 +100,7 @@ tools! {
     PluginCheck(meta::PluginCheckArgs) => "plugin-check", meta::plugin_check;
     Schema(meta::SchemaArgs) => "schema", meta::schema;
     Doctor(meta::DoctorArgs) => "doctor", meta::doctor;
+    Setup(setup::SetupArgs) => "setup", setup::setup;
 }
 
 /// Tool description = the doc comment of its argument struct.
@@ -120,7 +125,8 @@ fn definition<T: JsonSchema>(name: &str) -> Value {
     })
 }
 
-/// Tools that only look: they never change a project or write a file.
+/// Tools that only look: they never change a project (`frame` and `sheet`
+/// write a picture, `face` a cache next to it).
 pub const READ_ONLY: &[&str] = &[
     "info",
     "validate",
@@ -130,6 +136,7 @@ pub const READ_ONLY: &[&str] = &[
     "transcript",
     "beats",
     "stickers",
+    "face",
     "plugins",
     "plugin-check",
     "schema",
@@ -138,15 +145,16 @@ pub const READ_ONLY: &[&str] = &[
 
 /// MCP hints so clients can decide what needs a confirmation. Project edits
 /// are not destructive: every one of them can be undone. `render` may replace
-/// an existing output file. Only `sticker` reaches the network: it fetches
-/// emoji that are not built in.
+/// an existing output file. Only `setup` and `sticker` reach the network:
+/// `setup` downloads a checked model, `sticker` fetches emoji that are not
+/// built in.
 fn annotations(name: &str) -> Value {
     let read_only = READ_ONLY.contains(&name);
     json!({
         "readOnlyHint": read_only,
         "destructiveHint": name == "render",
         "idempotentHint": read_only,
-        "openWorldHint": name == "sticker",
+        "openWorldHint": name == "setup" || name == "sticker",
     })
 }
 
