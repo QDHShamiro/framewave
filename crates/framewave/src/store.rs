@@ -297,6 +297,8 @@ mod tests {
                     motion_blur: None,
                     shutter_angle: None,
                     blur_samples: None,
+                    loudness: None,
+                    true_peak: None,
                 }],
                 "settings",
             )

@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use fw_core::{Level, Project};
-use fw_media::{EncodeOptions, Encoder, Mixer, proc};
+use fw_media::{EncodeOptions, Encoder, MasterReport, Mixer, proc};
 use serde::Serialize;
 
 use crate::{RenderOptions, Renderer};
@@ -49,6 +49,9 @@ pub struct ExportReport {
     pub encoder: String,
     pub gpu: String,
     pub audio: bool,
+    /// Loudness mastering of the soundtrack, when the project sets a target.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loudness: Option<MasterReport>,
     pub warnings: Vec<String>,
 }
 
@@ -180,7 +183,7 @@ pub fn export(
     cmd.arg("-y").arg("-i").arg(&video);
     if let Some(a) = &audio {
         cmd.arg("-i")
-            .arg(a)
+            .arg(&a.path)
             .args(["-map", "0:v:0", "-map", "1:a:0", "-shortest"]);
     }
     cmd.args(["-c", "copy"]);
@@ -208,6 +211,7 @@ pub fn export(
         encoder: encoder_name,
         gpu: format!("{} ({})", renderer.gpu.adapter, renderer.gpu.backend),
         audio: audio.is_some(),
+        loudness: audio.and_then(|a| a.master),
         warnings: renderer.warnings.into_iter().collect(),
     })
 }

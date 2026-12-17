@@ -332,6 +332,8 @@ fn plan_with(
         motion_blur: None,
         shutter_angle: None,
         blur_samples: None,
+        loudness: None,
+        true_peak: None,
     }];
     let mut report = FaceReport {
         used: detector.is_some(),
@@ -524,6 +526,8 @@ mod tests {
             motion_blur: None,
             shutter_angle: None,
             blur_samples: None,
+            loudness: None,
+            true_peak: None,
         }];
         for t in project.tracks.iter().filter(|t| t.kind == TrackKind::Video) {
             for c in t.clips.iter().filter(|c| c.kind() == ClipKind::Media) {

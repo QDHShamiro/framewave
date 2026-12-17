@@ -27,7 +27,8 @@ framewave render clip.fw.json -o clip.mp4
   - beat detection and cutting to music (`beats`, `beatcut`, `markers`). `beats` finds the tempo, beats, bar starts (`downbeats`), onsets, the drop (where the bass comes in, with `drop_db` and `drop_confident`) and the song's sections (`calm`, `build`, `drop`, `outro`). `--mark` writes them as timeline markers (`beat`, `downbeat`, `drop`, `section:<kind>`), into the source project or `--into PROJECT` for a music file, with `--offset S` when the music starts later. They carry `auto: true`, and running it again replaces only those; your own markers stay, also ones labelled `drop` or `beat`. `info` counts the beat grid instead of listing it. `markers` lists them as JSON and adds (`--add 12.5:chorus`), removes (`--remove 12.5`, nearest within a frame) or clears them (`--clear section:*`, `--clear all`)
   - `beatcut` cuts on whole frames and never after the beat (`--early N` cuts N frames sooner). Shot lengths come from `--every` (default 2 beats) or `--pattern 2,2,1,1`, starting `--offset N` beats in or on the first bar (`--downbeats`). With a clear drop it cuts twice as fast in builds and drops and puts a cut on every drop and section start (`--no-sections` keeps one speed). Each shot shows footage not shown before until all of it is used (`repeats` in the result counts the rest); a still is one shot's worth, and a file given twice counts once. The videos are muted unless `--keep-audio`
   - a social-media look synced to the beat (`look`): `clean`, `full`, `velocity` (pieces of two beats that shoot in fast and land on normal speed), `montage` (punch on every beat, whip cuts, speed curves, shake on drops) or `cine` (calm hard cuts, dark contrast grade, grain)
-  - everything in one step (`social`)
+  - everything in one step (`social`), with the music dipping under speech
+- **Sound from code.** `sfx` makes whooshes, hits, risers, pops and more, plus a demo song, without sample files, and places each one so its hit lands exactly on a given time. `duck` turns music down under speech, and `render --loudness -10.5` masters the sound to a set loudness with a true-peak limiter. See [Sound](#sound).
 - **One-click animations like CapCut.** 18 in/out presets (pop, slide, whip, drop, bounce, wipe, blur...), 8 loops (pulse, float, wiggle, shake...) and 11 text animations (typewriter, word by word, pop, karaoke, blur in, reveal, wave, glitch, bounce...). `animate clip.fw.json c1 --in pop --loop pulse --text karaoke`. They stack on top of keyframes.
 - **Clean, modern text.** Text can have a gradient fill, a soft drop shadow and a glow: `text clip.fw.json "BIG NEWS" --fill "linear(#ff5f6d,#ffc371)" --shadow --glow "#ffffff,24,2" --motion bounce`. `--shadow` and `--glow` alone give a good default look; `--shadow COLOR,X,Y,BLUR` and `--glow COLOR,RADIUS,STRENGTH` (strength up to 4 for neon) tune them.
 - **After Effects tools.** Masks (rectangle or ellipse, soft edge, round corners, invert), green screen keying with spill removal, luma key, and 13 blend modes (overlay, soft light, hard light, darken, lighten, difference, exclusion, color dodge, color burn, plus add, screen, multiply). Speed ramps like CapCut's curves: `ramp clip.fw.json c1 montage` (also hero, bullet, flash_in, flash_out, speed_up, slow_down, jump_cut) keeps the same footage, changes the clip length and moves later clips along.
@@ -129,6 +130,7 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Edit | `add`, `text`, `shape`, `sticker`, `stickers` (names to pick from), `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `punch`, `shake`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
 | Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `markers`, `beatcut`, `reframe`, `face`, `look`, `social` |
+| Sound | `sfx`, `duck`, `loudness` |
 | Plugins & setup | `plugins`, `plugin-new`, `plugin-check`, `doctor`, `setup` |
 
 `framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.
@@ -214,6 +216,46 @@ A clip's `transform` holds `x`, `y`, `scale`, `rotation`, `opacity` and `crop`, 
 - `shake` (a share of the frame width, 0.015 = a clean hit) shakes the layer with smooth noise, tuned by `shake_speed` (Hz) and `shake_rotation` (degrees). It is part of the transform, so motion blur smears it.
 
 `punch clip.fw.json c1 --at 2,4.5 --point 0.3,0.4` keys zoom punches into a point; `shake clip.fw.json c1 --at 6` keys a short hit that settles back to still. Both take timeline times and can be undone.
+
+## Sound
+
+Sound effects and a demo song are made from code: no sample files, nothing to download, and the same options always give the same sound. Every sound has a hit (its peak, impact, end or drop), and `sfx` places it so that the hit lands exactly on `--at`:
+
+```sh
+framewave sfx clip.fw.json whoosh --at 1.2,4.8 --pan lr   # two whooshes sweeping left to right
+framewave sfx clip.fw.json riser --dur 3 --at 8           # rises for 3 s and ends at 8 s
+framewave sfx clip.fw.json beat --bpm 124 --drop 9        # the demo song, its drop on bar 9
+framewave sfx hit.wav hit --pitch -5                      # only the file (48 kHz stereo WAV)
+framewave sfx --list                                      # kinds, defaults and hit times
+```
+
+| Kind | Sound | Length |
+|---|---|---|
+| `whoosh` | air rushing past, hits at its loudest point | 0.6 s |
+| `swish` | a short, bright whoosh for quick moves | 0.22 s |
+| `hit` | impact with a falling tone and sub | 0.6 s |
+| `boom` | deep sub boom | 1.1 s |
+| `riser` | noise and a tone rising, ends on the cue | 2 s |
+| `pop` | bubbly pop | 0.04 s |
+| `click` | tiny UI click | 0.008 s |
+| `glitch` | stuttering, bit-crushed noise | 0.25 s |
+| `tick` | clock or typing tick | 0.04 s |
+| `snare` | snare drum | 0.25 s |
+| `flash` | camera-flash zap | 0.35 s |
+| `beat` | demo song: intro, 4-bar build with a snare roll and a riser, a drop with kick, sub bass on four chords, clap and hats, then 4 bars of outro without kick that fade out; it hits on the drop | 24 bars |
+
+Options: `--dur` (seconds), `--gain` (dB), `--pitch` (semitones), `--seed` (another take of the same sound), `--pan` (-1 left to 1 right, or `lr`/`rl` to sweep across), `--track`; for `beat` also `--bpm`, `--bars` and `--drop`. The files go to `sfx/` next to the project and are reused when the options match. Effects share the audio tracks that hold only effects; the song gets a track of its own.
+
+`duck` turns music down while someone speaks: 12 dB under speech, going down 0.15 s before and back up 0.4 s after, while short pauses stay down (`--amount`, `--attack`, `--release`). It finds the music and the voice tracks by itself, or takes them from `--music` (a clip or track) and `--voice v1,a2`. Speech comes from the transcript after `transcribe`, else from the sound of the voice tracks. `--threshold -40` (dBFS, -90 to -1) sets how loud speech is and always listens to the sound; use it after speed changes, which leave the transcript's word times behind. When no speech is found, `duck` says so and leaves the music as it is. The dips are normal volume keys, so you can change them by hand; running `duck` again replaces them. `social --music` ducks its music by itself, after the look, so the dips follow the look's speed curves (`--music-volume`, `--no-duck`).
+
+Loudness mastering makes every export equally loud. Set it per export or once in the project (`apply clip.fw.json '[{"op":"set_settings","loudness":-10.5}]'`):
+
+| For | Loudness | True peak |
+|---|---|---|
+| TikTok, Reels, Shorts | `render --loudness -10.5` | -1.5 dBTP (the default) |
+| YouTube | `render --loudness -14` | -1.5 dBTP |
+
+The mix is measured like a broadcast meter (EBU R128, ITU-R BS.1770-4), turned up or down to the target in one step, and a true-peak limiter (4× oversampled, 5 ms look-ahead) holds the peaks under `--true-peak`. The AAC encoder pushes the peaks up and takes a little loudness away, so the finished file is measured too: when it misses, the sound is encoded again (at most twice more, peaks first) with the limit or the target moved by what the encoder changed, and the closest file is kept. The render report has the numbers before and after. `framewave loudness file.mp4` measures any file or project. Without a target the mix stays exactly as it is. Targets go from -40 to -5 LUFS and the ceiling from -9 to 0 dBTP; `validate` reports other values in a hand-edited project, and `render` refuses them.
 
 ## Write a plugin
 

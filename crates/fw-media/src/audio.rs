@@ -7,6 +7,8 @@ use std::process::{Child, ChildStdout, Stdio};
 use anyhow::{Context, Result, bail};
 use fw_core::{Project, TrackKind};
 
+use crate::loudness::{Analyzer, Measurement};
+use crate::master::{self, Master, MasterReport, Sink};
 use crate::{probe, proc};
 
 /// Decodes a whole file (or a part) to mono f32 at `rate` Hz, for analysis
@@ -161,6 +163,17 @@ pub struct Mixer {
     /// Next output frame index.
     cursor: u64,
     pub duration: f64,
+    /// Loudness target of `mixdown` (from the project settings); `None`
+    /// leaves the mix as it is.
+    pub master: Option<Master>,
+}
+
+/// A mixed and encoded soundtrack.
+#[derive(Debug, Clone)]
+pub struct Mixdown {
+    pub path: PathBuf,
+    /// What the loudness mastering did, when there was a target.
+    pub master: Option<MasterReport>,
 }
 
 impl Mixer {
@@ -200,12 +213,17 @@ impl Mixer {
             voices,
             cursor: 0,
             duration: project.duration(),
+            master: Master::from_settings(&project.settings),
         })
     }
 
     /// Continues mixing from timeline time `t`.
     pub fn seek(&mut self, t: f64) {
-        self.cursor = (t.max(0.0) * self.rate as f64).round() as u64;
+        self.seek_frame((t.max(0.0) * self.rate as f64).round() as u64);
+    }
+
+    fn seek_frame(&mut self, frame: u64) {
+        self.cursor = frame;
         for v in &mut self.voices {
             v.src = None;
             v.done = false;
@@ -227,6 +245,13 @@ impl Mixer {
 
     /// Fills `out` (interleaved stereo) with the next samples.
     pub fn render(&mut self, out: &mut [f32]) -> Result<()> {
+        self.mix(out)?;
+        soft_limit(out);
+        Ok(())
+    }
+
+    /// The plain sum of the clips for the next samples.
+    fn mix(&mut self, out: &mut [f32]) -> Result<()> {
         out.fill(0.0);
         let frames = out.len() / 2;
         let rate = self.rate as f64;
@@ -277,21 +302,101 @@ impl Mixer {
             }
         }
         self.cursor += frames as u64;
-        // Soft limit so loud mixes never clip hard.
-        for s in out.iter_mut() {
-            if s.abs() > 0.9 {
-                *s = s.signum() * (0.9 + (s.abs() - 0.9).tanh() * 0.1);
+        Ok(())
+    }
+
+    /// Mixes frames `start..end` into `sink` in blocks. The soft limiter
+    /// runs only with `limit`; mastering brings its own limiter.
+    fn pass(
+        &mut self,
+        (start, end): (u64, u64),
+        limit: bool,
+        cancel: &dyn Fn() -> bool,
+        sink: &mut Sink,
+    ) -> Result<()> {
+        if self.cursor != start {
+            self.seek_frame(start);
+        }
+        let mut block = vec![0f32; 2 * 4800];
+        while self.cursor < end {
+            if cancel() {
+                bail!("cancelled");
             }
+            let b = &mut block[..((end - self.cursor) as usize).min(4800) * 2];
+            self.mix(b)?;
+            if limit {
+                soft_limit(b);
+            }
+            sink(b)?;
         }
         Ok(())
     }
 
-    /// Mixes the project and encodes it to `out` (Opus for `.opus`, else AAC).
+    /// Loudness of the mix from the current position to the end, as an
+    /// export without a loudness target would sound.
+    pub fn measure(&mut self, cancel: &dyn Fn() -> bool) -> Result<Measurement> {
+        let range = (
+            self.cursor,
+            (self.duration * self.rate as f64).round() as u64,
+        );
+        let mut meter = Analyzer::new(self.rate);
+        self.pass(range, true, cancel, &mut |b| {
+            meter.push(b);
+            Ok(())
+        })?;
+        Ok(meter.finish())
+    }
+
+    /// Mixes from the current position to the end into `out`, block by
+    /// block. With a loudness target the mix is measured first, then turned
+    /// to the target and true-peak limited; without one it is exactly what
+    /// [`Mixer::render`] gives in blocks of 4800 frames.
+    pub fn stream(
+        &mut self,
+        cancel: &dyn Fn() -> bool,
+        out: &mut Sink,
+    ) -> Result<Option<MasterReport>> {
+        let range = (
+            self.cursor,
+            (self.duration * self.rate as f64).round() as u64,
+        );
+        let rate = self.rate;
+        let Some(m) = self.master else {
+            self.pass(range, true, cancel, out)?;
+            return Ok(None);
+        };
+        let plan = master::plan(m, rate, &mut |sink| self.pass(range, false, cancel, sink))?;
+        let report = plan.run(rate, &mut |sink| self.pass(range, false, cancel, sink), out)?;
+        Ok(Some(report))
+    }
+
+    /// Mixes the project and encodes it to `out` (Opus for `.opus`, else AAC),
+    /// mastered to the loudness target when there is one (see `stream`), and
+    /// encoded again while the file misses it (see [`master::land`]).
     /// Returns `None` when there is no audio at all.
-    pub fn mixdown(mut self, out: &Path, cancel: &dyn Fn() -> bool) -> Result<Option<PathBuf>> {
+    pub fn mixdown(mut self, out: &Path, cancel: &dyn Fn() -> bool) -> Result<Option<Mixdown>> {
         if self.is_silent() {
             return Ok(None);
         }
+        let start = self.cursor;
+        let mut report = self.encode(out, cancel)?;
+        if let Some(first) = report.take() {
+            let mut again = |m: Master, to: &Path| -> Result<MasterReport> {
+                self.master = Some(m);
+                self.seek_frame(start);
+                self.encode(to, cancel)?
+                    .context("the audio encoder stopped early")
+            };
+            report = Some(master::land(first, out, &mut again)?);
+        }
+        Ok(Some(Mixdown {
+            path: out.to_path_buf(),
+            master: report,
+        }))
+    }
+
+    /// Streams the mix into ffmpeg, which encodes it to `out`.
+    fn encode(&mut self, out: &Path, cancel: &dyn Fn() -> bool) -> Result<Option<MasterReport>> {
         let mut cmd = proc::ffmpeg();
         cmd.args([
             "-y",
@@ -317,30 +422,43 @@ impl Mixer {
         let mut child = cmd.spawn().context("cannot start ffmpeg")?;
         let err = proc::drain_stderr(child.stderr.take());
         let mut stdin = child.stdin.take().context("no stdin")?;
-        let total = (self.duration * self.rate as f64).round() as u64;
-        let mut block = vec![0f32; 2 * 4800];
-        let mut bytes = Vec::with_capacity(block.len() * 4);
-        while self.cursor < total {
-            if cancel() {
-                proc::kill(&mut child);
-                bail!("cancelled");
-            }
-            let n = ((total - self.cursor) as usize).min(4800);
-            self.render(&mut block[..n * 2])?;
+        let mut bytes = Vec::with_capacity(2 * 4800 * 4);
+        let mut broken = false;
+        let mut write = |block: &[f32]| -> Result<()> {
             bytes.clear();
-            for s in &block[..n * 2] {
+            for s in block {
                 bytes.extend_from_slice(&s.to_le_bytes());
             }
             if stdin.write_all(&bytes).is_err() {
-                break;
+                broken = true;
+                bail!("the audio encoder stopped reading");
             }
-        }
+            Ok(())
+        };
+        let report = match self.stream(cancel, &mut write) {
+            Ok(r) => r,
+            // The encoder quit early; its own error below says why.
+            Err(_) if broken => None,
+            Err(e) => {
+                proc::kill(&mut child);
+                return Err(e);
+            }
+        };
         drop(stdin);
         let status = child.wait()?;
         let msg = err.join().unwrap_or_default();
         if !status.success() {
             bail!("audio encode failed: {msg}");
         }
-        Ok(Some(out.to_path_buf()))
+        Ok(report)
+    }
+}
+
+/// Soft limit so loud mixes never clip hard.
+fn soft_limit(out: &mut [f32]) {
+    for s in out.iter_mut() {
+        if s.abs() > 0.9 {
+            *s = s.signum() * (0.9 + (s.abs() - 0.9).tanh() * 0.1);
+        }
     }
 }
