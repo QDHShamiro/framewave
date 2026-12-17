@@ -68,7 +68,10 @@ max = 1.0
 "#;
 
 const EFFECT_WGSL: &str = r#"// sample(uv) reads the clip, p_amount() is the parameter, fw.time the
-// clip time in seconds, fw.beat the beat pulse. Colours are premultiplied.
+// clip time in seconds. fw.beat and fw.bar run 0..1 through the current
+// beat and bar of the project's beat markers (0 without them), and
+// sample(fw_mirror(uv)) reads past an edge without seams. Colours are
+// premultiplied.
 fn effect(uv: vec2<f32>) -> vec4<f32> {
     let c = sample(uv);
     let inverted = vec3<f32>(c.a) - c.rgb;

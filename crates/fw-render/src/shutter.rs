@@ -26,24 +26,47 @@ pub fn fade(c: &Clip, local: f64) -> f64 {
     f
 }
 
-/// Placement of `c` at local time `local`: its keyframes plus its in / out
-/// / loop animation. `layer` is the layer size before the clip's scale,
+/// Placement of `c` at local time `local`: its keyframes, its in / out /
+/// loop animation and its camera shake. Scale and rotation turn around the
+/// clip's anchor point. `layer` is the layer size before the clip's scale,
 /// `scale` the preview scale (1 for export).
 pub fn place(c: &Clip, local: f64, layer: (f64, f64), canvas: (u32, u32), scale: f64) -> Place {
     let tr = &c.transform;
     let pose = c.animate.pose(local, c.duration);
     let k = tr.scale.at(local) * pose.scale;
+    let rot = (tr.rotation.at(local) + pose.rot).to_radians();
     let (w, h) = (canvas.0 as f64, canvas.1 as f64);
-    Place {
+    let anchor = [
+        (tr.anchor_x.at(local) - 0.5) * layer.0,
+        (tr.anchor_y.at(local) - 0.5) * layer.1,
+    ];
+    let pivot = pivot_shift(anchor, k, rot);
+    let mut p = Place {
         size: [layer.0 * k, layer.1 * k],
         center: [
-            w / 2.0 + tr.x.at(local) * scale + pose.dx * w,
-            h / 2.0 + tr.y.at(local) * scale + pose.dy * h,
+            w / 2.0 + tr.x.at(local) * scale + pose.dx * w + pivot[0],
+            h / 2.0 + tr.y.at(local) * scale + pose.dy * h + pivot[1],
         ],
-        rot: (tr.rotation.at(local) + pose.rot).to_radians(),
+        rot,
         opacity: tr.opacity.at(local) * fade(c, local) * pose.opacity,
         crop: [0, 1, 2, 3].map(|i| tr.crop[i].max(pose.crop[i]).clamp(0.0, 1.0)),
+    };
+    let amount = tr.shake.at(local).abs();
+    if amount > 0.0 {
+        crate::shake::apply(&mut p, c, local, amount, (w, h));
     }
+    p
+}
+
+/// How far the layer centre moves so that the point `a` (pixels from the
+/// unscaled layer centre) stays where it is while the layer scales by `k`
+/// and turns by `rot` radians: `a - k * R(rot) * a`.
+pub fn pivot_shift(a: [f64; 2], k: f64, rot: f64) -> [f64; 2] {
+    let (cs, sn) = (rot.cos(), rot.sin());
+    [
+        a[0] - k * (a[0] * cs - a[1] * sn),
+        a[1] - k * (a[0] * sn + a[1] * cs),
+    ]
 }
 
 impl Place {
@@ -153,6 +176,45 @@ mod tests {
         let a = place(&c, 0.0, (200.0, 200.0), (1920, 1080), 1.0);
         let b = place(&c, 1.0, (200.0, 200.0), (1920, 1080), 1.0);
         assert!((a.travel(&b) - 200.0).abs() < 1e-6);
+    }
+
+    /// Canvas position of the layer point (u, v), both 0..1, under `p`.
+    fn at_uv(p: &Place, u: f64, v: f64) -> [f64; 2] {
+        let (x, y) = ((u - 0.5) * p.size[0], (v - 0.5) * p.size[1]);
+        let (cs, sn) = (p.rot.cos(), p.rot.sin());
+        [p.center[0] + x * cs - y * sn, p.center[1] + x * sn + y * cs]
+    }
+
+    #[test]
+    fn pivot_shift_keeps_the_anchor_point() {
+        assert_eq!(pivot_shift([0.0, 0.0], 3.0, 1.0), [0.0, 0.0]);
+        assert_eq!(pivot_shift([100.0, 0.0], 2.0, 0.0), [-100.0, 0.0]);
+        let r = pivot_shift([100.0, 0.0], 1.0, std::f64::consts::FRAC_PI_2);
+        assert!((r[0] - 100.0).abs() < 1e-9 && (r[1] + 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_anchor_stays_put_while_scaling_and_turning() {
+        let mut c = Clip::new(0.0, 2.0);
+        c.transform.x = Anim::Const(-100.0);
+        c.transform.anchor_x = Anim::Const(1.0);
+        c.transform.anchor_y = Anim::Const(0.25);
+        let layer = (400.0, 300.0);
+        let rest = place(&c, 0.0, layer, (1920, 1080), 1.0);
+        assert_eq!(rest.center, [860.0, 540.0], "an anchor alone moves nothing");
+        let fixed = at_uv(&rest, 1.0, 0.25);
+        for (k, deg) in [(2.0, 0.0), (0.5, 0.0), (1.0, 90.0), (1.7, -33.0)] {
+            c.transform.scale = Anim::Const(k);
+            c.transform.rotation = Anim::Const(deg);
+            let p = place(&c, 0.0, layer, (1920, 1080), 1.0);
+            let q = at_uv(&p, 1.0, 0.25);
+            let off = (q[0] - fixed[0]).hypot(q[1] - fixed[1]);
+            assert!(off < 1e-9, "scale {k}, {deg} deg: anchor moved {off} px");
+            assert!(
+                at_uv(&p, 0.5, 0.5) != at_uv(&rest, 0.5, 0.5),
+                "the centre moves"
+            );
+        }
     }
 
     #[test]

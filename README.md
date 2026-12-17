@@ -126,7 +126,7 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Group | Commands |
 |---|---|
 | Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
-| Edit | `add`, `text`, `shape`, `sticker`, `stickers` (names to pick from), `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
+| Edit | `add`, `text`, `shape`, `sticker`, `stickers` (names to pick from), `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `punch`, `shake`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
 | Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `markers`, `beatcut`, `reframe`, `face`, `look`, `social` |
 | Plugins & setup | `plugins`, `plugin-new`, `plugin-check`, `doctor`, `setup` |
@@ -208,6 +208,13 @@ Licences: Lucide is ISC (with the MIT notice of Feather, where it started), Noto
 
 Times are in seconds. Media paths are relative to the project folder. Any field can be animated with keyframes. Later tracks are drawn on top. A `shape` clip is a vector shape: `kind` is `rect`, `ellipse`, `line`, `star`, `polygon` or `pie`, sizes are pixels before `transform.scale`, and its centre sits at `transform.x`/`y` (offsets from the middle of the canvas). `trim_start`, `trim_end` and `trim_offset` cut the outline like Trim Paths in After Effects: 0..1 along the path, starting at the top and going clockwise. Here the ring draws itself on in its first second. `framewave schema project` prints the full JSON Schema.
 
+A clip's `transform` holds `x`, `y`, `scale`, `rotation`, `opacity` and `crop`, plus two camera controls that work on every layer:
+
+- `anchor_x` / `anchor_y` (0..1 across the picture, default 0.5 = centre) is the point that scale and rotation turn around, so a zoom can push into a face instead of the middle.
+- `shake` (a share of the frame width, 0.015 = a clean hit) shakes the layer with smooth noise, tuned by `shake_speed` (Hz) and `shake_rotation` (degrees). It is part of the transform, so motion blur smears it.
+
+`punch clip.fw.json c1 --at 2,4.5 --point 0.3,0.4` keys zoom punches into a point; `shake clip.fw.json c1 --at 6` keys a short hit that settles back to still. Both take timeline times and can be undone.
+
 ## Write a plugin
 
 ```sh
@@ -216,7 +223,7 @@ framewave plugin-check ~/.framewave/plugins/my_effect
 framewave effect clip.fw.json c1 my_effect --param amount=0.7
 ```
 
-See [docs/plugins.md](docs/plugins.md).
+Shaders can follow the music: `fw.beat` runs 0..1 from one `beat` (or `downbeat`) marker to the next and `fw.bar` from one `downbeat` to the next (both 0 without markers). `sample(fw_mirror(uv))` reads past the picture's edge as a mirror image instead of wrapping round. See [docs/plugins.md](docs/plugins.md).
 
 ## Layout
 

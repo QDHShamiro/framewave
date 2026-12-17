@@ -820,3 +820,246 @@ fn new_letter_motions_draw() {
     }
     assert!(r.warnings.is_empty(), "{:?}", r.warnings);
 }
+
+/// Adds a test effect whose `effect(uv)` body is `body`.
+fn add_effect(r: &mut Renderer, id: &str, body: &str) {
+    let toml = format!("id = \"{id}\"\nkind = \"effect\"\n");
+    let src = format!("fn effect(uv: vec2<f32>) -> vec4<f32> {{\n    {body}\n}}\n");
+    let plugin = fw_plugins::Plugin::parse(&toml, src, format!("test:{id}")).unwrap();
+    r.registry.plugins.insert(id.to_string(), plugin);
+}
+
+/// Paints the left half of a layer red and the right half blue.
+const HALVES: &str = "if (uv.x < 0.5) { return vec4<f32>(1.0, 0.0, 0.0, 1.0); }
+    return vec4<f32>(0.0, 0.0, 1.0, 1.0);";
+
+/// One full-frame layer painted by the test effect `effect`, with the
+/// transform fields `transform`, on a 320x180 black canvas.
+fn painted(effect: &str, transform: &str) -> Project {
+    project(&format!(
+        r##"{{"settings":{{"width":320,"height":180,"fps":30}},"tracks":[
+          {{"id":"v1","kind":"video","clips":[{{"start":0,"duration":2,"color":"#ffffff",
+             "effects":[{{"plugin":"{effect}"}}],"transform":{{{transform}}}}}]}}]}}"##
+    ))
+}
+
+/// `r`, `g`, `b`, `k` (black) or `?` for a pixel in between.
+fn hue(p: [u8; 4]) -> char {
+    match p {
+        [r, g, b, _] if r > 200 && g < 50 && b < 50 => 'r',
+        [r, g, b, _] if r < 50 && g > 200 && b < 50 => 'g',
+        [r, g, b, _] if r < 50 && g < 50 && b > 200 => 'b',
+        [r, g, b, _] if r < 50 && g < 50 && b < 50 => 'k',
+        _ => '?',
+    }
+}
+
+/// Hues of the pixels at `points` in the frame of `p` at 0.5 s.
+fn hues(r: &mut Renderer, p: &Project, points: &[(u32, u32)]) -> String {
+    let (w, _, d) = r.frame_rgba(p, 0.5).unwrap();
+    points.iter().map(|&(x, y)| hue(px(&d, w, x, y))).collect()
+}
+
+#[test]
+fn zooms_keep_the_anchor_in_place() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    add_effect(&mut r, "halves", HALVES);
+    // The layer sits 80 px left, so its right edge is at x = 240 and red
+    // meets blue (its centre) at x = 80.
+    let points = [(40, 90), (236, 90), (244, 90)];
+    let mut at = |transform: &str| hues(&mut r, &painted("halves", transform), &points);
+    assert_eq!(at(r#""x":-80"#), "rbk");
+    assert_eq!(
+        at(r#""x":-80,"scale":2,"anchor_x":1,"anchor_y":0.5"#),
+        "bbk",
+        "the right edge stays while the centre moves out left"
+    );
+    assert_eq!(
+        at(r#""x":-80,"scale":2"#),
+        "rbb",
+        "no anchor: grows both ways"
+    );
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn rotation_turns_around_the_anchor() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    add_effect(&mut r, "halves", HALVES);
+    // Anchor on the right edge midpoint, which sits at the canvas centre
+    // (160, 90). A quarter turn clockwise swings the layer up above it.
+    let points = [(156, 86), (100, 90), (160, 30), (175, 70)];
+    let base = r#""x":-160,"scale":0.25,"anchor_x":1,"anchor_y":0.5"#;
+    let flat = hues(&mut r, &painted("halves", base), &points);
+    assert_eq!(flat, "brkk");
+    let turned = format!(r#"{base},"rotation":90"#);
+    let turned = hues(&mut r, &painted("halves", &turned), &points);
+    assert_eq!(turned, "bkrb", "blue still touches the anchor");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn shake_moves_the_frame_only_while_it_runs() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    add_effect(&mut r, "ramp", "return vec4<f32>(uv.x, uv.y, 0.5, 1.0);");
+    let still = painted("ramp", "");
+    let zero = painted(
+        "ramp",
+        r#""shake":[{"t":0,"v":0},{"t":2,"v":0}],"shake_speed":30,"shake_rotation":5"#,
+    );
+    let hit = painted(
+        "ramp",
+        r#""shake":[{"t":0,"v":0,"ease":"hold"},{"t":0.4,"v":0},
+            {"t":0.5,"v":0.015,"ease":"out"},{"t":0.85,"v":0}]"#,
+    );
+    let mut frame = |p: &Project, t: f64| r.frame_rgba(p, t).unwrap().2;
+    for t in [0.2, 0.5, 1.0] {
+        assert!(frame(&still, t) == frame(&zero, t), "zero shake moved {t}");
+    }
+    assert!(
+        frame(&still, 0.2) == frame(&hit, 0.2),
+        "moved before the hit"
+    );
+    let (a, b) = (frame(&still, 0.5), frame(&hit, 0.5));
+    let moved = a
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
+        .filter(|(x, y)| !near(**x, **y, 2))
+        .count();
+    assert!(moved > 320 * 180 / 4, "the hit moved only {moved} pixels");
+    assert!(frame(&still, 1.0) == frame(&hit, 1.0), "did not settle");
+}
+
+#[test]
+fn plugins_see_the_beat_and_the_bar() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    add_effect(
+        &mut r,
+        "pulse",
+        "return vec4<f32>(fw.beat, fw.bar, 0.0, 1.0);",
+    );
+    // The clip starts at 0.5, so its own time is not the timeline's.
+    let p = project(
+        r##"{"settings":{"width":64,"height":36,"fps":30},
+          "markers":[{"t":0,"label":"downbeat"},{"t":1,"label":"beat"},
+                     {"t":2,"label":"downbeat"},{"t":3,"label":"beat"}],
+          "tracks":[{"id":"v1","kind":"video","clips":[{"start":0.5,"duration":3.5,
+             "color":"#000000","effects":[{"plugin":"pulse"}]}]}]}"##,
+    );
+    let mut at = |p: &Project, t: f64| {
+        let (w, _, d) = r.frame_rgba(p, t).unwrap();
+        px(&d, w, 32, 18)
+    };
+    // beat: 3/4 and 1/2 through a beat; bar: 3/8 and 3/4 through the
+    // two-beat bar; both 0 after the last marker of their kind.
+    for (t, want) in [
+        (0.75, [191, 96, 0, 255]),
+        (1.5, [128, 191, 0, 255]),
+        (3.5, [0, 0, 0, 255]),
+    ] {
+        let got = at(&p, t);
+        assert!(near(got, want, 2), "at {t}: {got:?}, want {want:?}");
+    }
+    // A beat on frame 58 of a clip from 0.9 s: start + (t - start) lands
+    // one ulp before the marker, which must not read as the end of the
+    // beat before it.
+    let on = 58.0 / 30.0;
+    let p = project(&format!(
+        r##"{{"settings":{{"width":64,"height":36,"fps":30}},
+          "markers":[{{"t":0,"label":"beat"}},{{"t":{on},"label":"beat"}},{{"t":4,"label":"beat"}}],
+          "tracks":[{{"id":"v1","kind":"video","clips":[{{"start":0.9,"duration":3,
+             "color":"#000000","effects":[{{"plugin":"pulse"}}]}}]}}]}}"##
+    ));
+    assert!(0.9 + (on - 0.9) < on, "the case this test is about");
+    let got = at(&p, on);
+    assert!(near(got, [0, 0, 0, 255], 2), "on the beat: {got:?}");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+/// Adds a test transition whose `transition(uv, progress)` body is `body`.
+fn add_transition(r: &mut Renderer, id: &str, body: &str) {
+    let toml = format!("id = \"{id}\"\nkind = \"transition\"\n");
+    let src =
+        format!("fn transition(uv: vec2<f32>, progress: f32) -> vec4<f32> {{\n    {body}\n}}\n");
+    let plugin = fw_plugins::Plugin::parse(&toml, src, format!("test:{id}")).unwrap();
+    r.registry.plugins.insert(id.to_string(), plugin);
+}
+
+#[test]
+fn transitions_see_the_beat_and_the_bar() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    add_transition(
+        &mut r,
+        "pulse",
+        "return vec4<f32>(fw.beat, fw.bar, 0.0, 1.0);",
+    );
+    // The transition runs from 1.5 to 2.5 s; its own time starts there.
+    let p = project(
+        r##"{"settings":{"width":64,"height":36,"fps":30},
+          "markers":[{"t":0,"label":"downbeat"},{"t":1,"label":"beat"},
+                     {"t":2,"label":"downbeat"},{"t":3,"label":"beat"},
+                     {"t":4,"label":"downbeat"}],
+          "tracks":[{"id":"v1","kind":"video","clips":[
+            {"id":"a","start":0,"duration":2,"color":"#ffffff"},
+            {"id":"b","start":2,"duration":2,"color":"#ffffff",
+             "transition":{"plugin":"pulse","duration":1}}]}]}"##,
+    );
+    // beat: 3/4 and 1/4 through a beat; bar: 7/8 and 1/8 through a bar.
+    for (t, want) in [(1.75, [191, 223, 0, 255]), (2.25, [64, 32, 0, 255])] {
+        let (w, _, d) = r.frame_rgba(&p, t).unwrap();
+        let got = px(&d, w, 32, 18);
+        assert!(near(got, want, 2), "at {t}: {got:?}, want {want:?}");
+    }
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}
+
+#[test]
+fn whip_mirrors_at_the_edges_instead_of_wrapping() {
+    let _gpu = gpu_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let Some(mut r) = renderer(dir.path()) else {
+        return;
+    };
+    add_effect(&mut r, "halves", HALVES);
+    // The shader file in the repo, not the copy embedded at build time (a
+    // target dir shared by several checkouts can hold another one's copy).
+    let whip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/whip");
+    let whip = fw_plugins::Plugin::load_dir(&whip).unwrap();
+    r.registry.plugins.insert("whip".into(), whip);
+    let p = project(
+        r##"{"settings":{"width":320,"height":180,"fps":30},"tracks":[
+          {"id":"v1","kind":"video","clips":[
+            {"id":"a","start":0,"duration":2,"color":"#00ff00"},
+            {"id":"b","start":2,"duration":2,"color":"#ffffff","effects":[{"plugin":"halves"}],
+             "transition":{"plugin":"whip","duration":1,"params":{"blur":0.5}}}]}]}"##,
+    );
+    // 70% through, the red/blue clip swings in from the right with a wide
+    // smear. Wrapped samples would bring its blue half round to the left
+    // edge and its red half to the right edge.
+    let (w, _, d) = r.frame_rgba(&p, 2.2).unwrap();
+    let edges = [px(&d, w, 0, 90), px(&d, w, w - 1, 90)];
+    assert_eq!(edges.map(hue), ['r', 'b'], "{edges:?}");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+}

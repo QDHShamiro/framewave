@@ -421,7 +421,7 @@ fn timeline_beats(doc: &Doc) -> Result<Beats> {
 #[derive(Debug, Clone, Copy, clap::ValueEnum, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LookArg {
-    /// Cuts on the beat, small zoom punches, soft grade.
+    /// Cuts on the beat, small zoom punches, soft grade, a light shake on drops.
     Clean,
     /// Punch on every beat, flash cuts, shake and glitch on drops.
     Full,
@@ -629,9 +629,9 @@ pub fn reframe(a: ReframeArgs) -> Result<Value> {
     Ok(r)
 }
 
-/// Social media look synced to the beat: zoom punches, grade; `full` adds
-/// flash cuts and shake/glitch on drops. Beats come from `music` or the
-/// timeline audio.
+/// Social media look synced to the beat: zoom punches, grade, a camera
+/// shake on drops; `full` adds flash cuts and glitch on drops. Beats come
+/// from `music` or the timeline audio.
 #[derive(Debug, Args, Deserialize, JsonSchema)]
 pub struct LookArgs {
     /// Project file (`*.fw.json`).

@@ -658,3 +658,67 @@ fn beats_mark_replaces_only_beat_markers() {
         assert!((b - a - 2.0).abs() < 1e-6, "{a} -> {b}");
     }
 }
+
+#[test]
+fn punch_and_shake_key_the_camera() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    json(dir, &["new", "p.fw.json"]);
+    json(
+        dir,
+        &["text", "p.fw.json", "Hit", "--at", "1", "--duration", "4"],
+    );
+    let punch = [
+        "punch",
+        "p.fw.json",
+        "c1",
+        "--at",
+        "2,3.5",
+        "--amount",
+        "0.2",
+        "--point",
+        "0.25,0.75",
+    ];
+    assert_eq!(json(dir, &punch)["ok"], true);
+    let shake = ["shake", "p.fw.json", "c1", "--at", "2", "--speed", "8"];
+    assert_eq!(json(dir, &shake)["ok"], true);
+    let load = || fw_core::Project::load(&dir.join("p.fw.json")).unwrap();
+    let p = load();
+    let tr = &p.clip("c1").unwrap().transform;
+    assert!((tr.scale.at(1.0) - 1.2).abs() < 1e-9, "punch at timeline 2");
+    assert!((tr.scale.at(2.5) - 1.2).abs() < 1e-9, "and at 3.5");
+    assert!((tr.anchor_x.at(1.1) - 0.25).abs() < 1e-9);
+    assert!((tr.anchor_y.at(1.1) - 0.75).abs() < 1e-9);
+    assert!(
+        (tr.anchor_x.at(2.0) - 0.5).abs() < 1e-9,
+        "anchor back between punches"
+    );
+    assert!((tr.shake.at(1.0) - 0.015).abs() < 1e-9);
+    assert!(tr.shake.at(2.0).abs() < 1e-9, "settled again");
+    assert_eq!(tr.shake_speed, 8.0);
+
+    let (good, err) = fw(dir, &["shake", "p.fw.json", "c1", "--at", "9"]);
+    assert!(
+        !good && err.contains("outside clip c1 (1.000-5.000 s"),
+        "{err}"
+    );
+    let (good, err) = fw(
+        dir,
+        &["punch", "p.fw.json", "c1", "--at", "2", "--point", "2,0"],
+    );
+    assert!(!good && err.contains("point is"), "{err}");
+    let (good, err) = fw(
+        dir,
+        &["shake", "p.fw.json", "c1", "--at", "2", "--amount", "1"],
+    );
+    assert!(!good && err.contains("from 0 to 0.2"), "{err}");
+
+    ok(dir, &["undo", "p.fw.json"]);
+    let p = load();
+    let tr = &p.clip("c1").unwrap().transform;
+    assert!(
+        tr.shake.is_const(0.0) && tr.shake_speed == 12.0,
+        "undo takes the shake back"
+    );
+    assert!(tr.scale.is_animated(), "and keeps the punch");
+}

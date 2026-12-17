@@ -1405,6 +1405,7 @@ dependencies = [
  "anyhow",
  "fw-core",
  "fw-media",
+ "fw-plugins",
  "fw-vision",
  "rustfft",
  "schemars 1.2.3",

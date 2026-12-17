@@ -3,6 +3,7 @@
 
 pub mod ai;
 pub mod animate;
+pub mod camera;
 pub mod edit;
 pub mod enhance;
 pub mod html;

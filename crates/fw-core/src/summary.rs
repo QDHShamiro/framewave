@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use crate::model::{ClipKind, Marker, Project};
+use crate::model::{ClipKind, Marker, Project, Transform};
 
 /// Tool-written labels with more markers than this (a beat grid) are
 /// counted in the summary instead of listed.
@@ -61,6 +61,7 @@ pub fn summary(p: &Project) -> String {
             }
             if !c.transform.is_default() {
                 out.push_str(" transformed");
+                out.push_str(&camera_note(&c.transform));
             }
             if !c.effects.is_empty() {
                 let names: Vec<&str> = c.effects.iter().map(|e| e.plugin.as_str()).collect();
@@ -74,6 +75,25 @@ pub fn summary(p: &Project) -> String {
     }
     if !p.markers.is_empty() {
         let _ = writeln!(out, "markers: {}", marker_list(p));
+    }
+    out
+}
+
+/// ` anchor=x,y` and ` shake=..` when they differ from the defaults.
+fn camera_note(tr: &Transform) -> String {
+    let mut out = String::new();
+    if !tr.anchor_x.is_const(0.5) || !tr.anchor_y.is_const(0.5) {
+        if tr.anchor_x.is_animated() || tr.anchor_y.is_animated() {
+            out.push_str(" anchor=keys");
+        } else {
+            let (x, y) = (tr.anchor_x.at(0.0), tr.anchor_y.at(0.0));
+            let _ = write!(out, " anchor={},{}", trim_num(x), trim_num(y));
+        }
+    }
+    if tr.shake.is_animated() {
+        let _ = write!(out, " shake=keys(peak {})", trim_num(tr.shake.max_value()));
+    } else if !tr.shake.is_const(0.0) {
+        let _ = write!(out, " shake={}", trim_num(tr.shake.at(0.0)));
     }
     out
 }
@@ -111,6 +131,20 @@ fn trim_num(v: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Anim, Clip};
+
+    #[test]
+    fn shows_anchor_and_shake() {
+        let mut p = Project::default();
+        let mut c = Clip::media("a.mp4", 0.0, 2.0);
+        c.id = "c1".into();
+        c.transform.anchor_x = Anim::Const(1.0);
+        c.transform.shake.set_key(0.5, 0.015, crate::Ease::Out);
+        c.transform.shake.set_key(0.85, 0.0, crate::Ease::Linear);
+        p.tracks[0].clips.push(c);
+        let s = summary(&p);
+        assert!(s.contains("anchor=1,0.5 shake=keys(peak 0.015)"), "{s}");
+    }
 
     #[test]
     fn a_beat_grid_is_counted_not_listed() {

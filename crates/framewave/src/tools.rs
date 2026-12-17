@@ -11,8 +11,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ai, animate, edit, html, markers, media, meta, motion_blur, pro, ramp, setup, shape, sticker,
-    vision,
+    ai, animate, camera, edit, html, markers, media, meta, motion_blur, pro, ramp, setup, shape,
+    sticker, vision,
 };
 
 macro_rules! tools {
@@ -70,6 +70,8 @@ tools! {
     Set(edit::SetArgs) => "set", edit::set;
     Keyframe(edit::KeyframeArgs) => "keyframe", edit::keyframe;
     Animate(animate::AnimateArgs) => "animate", animate::animate;
+    Punch(camera::PunchArgs) => "punch", camera::punch;
+    Shake(camera::ShakeArgs) => "shake", camera::shake;
     MotionBlur(motion_blur::MotionBlurArgs) => "motion-blur", motion_blur::motion_blur;
     Ramp(ramp::RampArgs) => "ramp", ramp::ramp;
     Html(html::HtmlArgs) => "html", html::html;

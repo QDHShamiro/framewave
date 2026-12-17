@@ -82,7 +82,9 @@ What you can use:
 | `fw.progress` | 0 to 1 through the clip or transition |
 | `fw.duration` | Length in seconds |
 | `fw.seed` | A random number per clip that stays the same across frames |
-| `fw.beat` | 0 to 1 phase of the current beat when the project has beats (pulse effects to music) |
+| `fw.beat` | 0 to 1 from one beat marker to the next (markers labelled `beat` or `downbeat`), 0 before the first and after the last. `1.0 - fw.beat` is a pulse that hits on every beat |
+| `fw.bar` | 0 to 1 from one `downbeat` marker to the next, 0 without downbeats |
+| `fw_mirror(uv)` | Folds a uv that left 0 to 1 back in like a mirror. `sample(fw_mirror(uv + offset))` moves the picture without wrapped or smeared edges |
 | `luma(rgb)` | Brightness |
 | `hash11(x)`, `hash21(p)`, `noise11(x)` | Random numbers and smooth noise |
 
