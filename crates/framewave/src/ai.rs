@@ -537,6 +537,13 @@ pub struct SocialArgs {
     /// Background music file (quiet, faded out).
     #[arg(long)]
     pub music: Option<PathBuf>,
+    /// Music level, 0 to 1 (default 0.18). It dips 12 dB under speech.
+    #[arg(long)]
+    pub music_volume: Option<f64>,
+    /// Keep the music level steady under speech.
+    #[arg(long)]
+    #[serde(default)]
+    pub no_duck: bool,
     /// Look synced to the music beat.
     #[arg(long)]
     pub look: Option<LookArg>,
@@ -549,6 +556,10 @@ pub struct SocialArgs {
 }
 
 pub fn social(a: SocialArgs) -> Result<Value> {
+    let music_volume = a.music_volume.unwrap_or(0.18);
+    if !(0.0..=1.0).contains(&music_volume) {
+        bail!("music_volume {music_volume} is out of range: use 0 to 1 (default 0.18)");
+    }
     let mut doc = Doc::open(&a.project)?;
     let mut steps = serde_json::Map::new();
     let s = &doc.project.settings;
@@ -599,27 +610,51 @@ pub fn social(a: SocialArgs) -> Result<Value> {
         );
     }
     if let Some(m) = &a.music {
-        let end = doc.project.duration();
-        let src = media_ref(&doc.base, m);
-        doc.with("social: music", |ed, _| {
-            let mut clip = Clip::media(src, 0.0, fw_ai::round(end));
-            clip.volume = fw_core::Anim::Const(0.18);
-            clip.fade_out = 1.0_f64.min(end / 4.0);
-            ed.edit(&audio_track_ops(ed.project(), clip))
-        })?;
-        steps.insert("music".into(), json!(m.display().to_string()));
-        if let Some(l) = a.look {
-            let b = file_beats(m)?;
-            doc.edit(
-                &fw_ai::social::look_ops(&doc.project, &b, l.into())?,
-                "social: look",
-            )?;
-            steps.insert("look".into(), json!({ "bpm": fw_ai::round(b.bpm) }));
-        }
+        social_music(&mut doc, &a, m, music_volume, &mut steps)?;
     } else if a.look.is_some() {
         bail!("look needs music (the beat comes from it)");
     }
     let mut r = doc.report(&Applied::default());
     r["steps"] = Value::Object(steps);
     Ok(r)
+}
+
+/// Social's music: under the whole edit at `volume` and faded out, then
+/// the look synced to its beat, then ducked under the speech (last,
+/// because the look's speed curves move the speech).
+fn social_music(
+    doc: &mut Doc,
+    a: &SocialArgs,
+    m: &Path,
+    volume: f64,
+    steps: &mut serde_json::Map<String, Value>,
+) -> Result<()> {
+    let end = doc.project.duration();
+    let src = media_ref(&doc.base, m);
+    let added = doc.with("social: music", |ed, _| {
+        let mut clip = Clip::media(src, 0.0, fw_ai::round(end));
+        clip.volume = fw_core::Anim::Const(volume);
+        clip.fade_out = 1.0_f64.min(end / 4.0);
+        ed.edit(&audio_track_ops(ed.project(), clip))
+    })?;
+    steps.insert("music".into(), json!(m.display().to_string()));
+    let mut retimed = false;
+    if let Some(l) = a.look {
+        let b = file_beats(m)?;
+        let ops = fw_ai::social::look_ops(&doc.project, &b, l.into())?;
+        retimed = ops
+            .iter()
+            .any(|op| matches!(op, Op::Set { path, .. } if path == "speed"));
+        doc.edit(&ops, "social: look")?;
+        steps.insert("look".into(), json!({ "bpm": fw_ai::round(b.bpm) }));
+    }
+    let clip = added
+        .created
+        .into_iter()
+        .find(|id| doc.project.clip(id).is_some());
+    if let Some(clip) = clip.filter(|_| !a.no_duck) {
+        let step = crate::duck::social_step(doc, &clip, retimed);
+        steps.insert("duck".into(), step);
+    }
+    Ok(())
 }

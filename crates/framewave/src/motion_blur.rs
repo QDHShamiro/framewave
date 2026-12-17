@@ -67,6 +67,8 @@ pub fn motion_blur(a: MotionBlurArgs) -> Result<Value> {
             motion_blur: Some(on),
             shutter_angle: a.angle,
             blur_samples: a.samples,
+            loudness: None,
+            true_peak: None,
         },
     };
     run_ops(&a.project, &[op], "motion-blur")

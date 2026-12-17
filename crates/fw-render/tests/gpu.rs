@@ -220,6 +220,57 @@ fn export_video_with_transition_and_audio() {
 }
 
 #[test]
+fn export_masters_audio_to_the_loudness_target() {
+    let _gpu = gpu_lock();
+    if !have_ffmpeg() {
+        eprintln!("skipped: no ffmpeg");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    if renderer(dir.path()).is_none() {
+        return;
+    }
+    // 3 s of a quiet tone with a loud click every half second.
+    let rate = 48_000;
+    let samples: Vec<f32> = (0..rate * 3)
+        .flat_map(|i| {
+            let t = i as f32 / rate as f32;
+            let click = if i % (rate / 2) < 96 { 0.7 } else { 0.0 };
+            let v = 0.06 * (std::f32::consts::TAU * 330.0 * t).sin() + click;
+            [v, v]
+        })
+        .collect();
+    fw_media::sfx::write_wav(&dir.path().join("mix.wav"), &samples, rate as u32).unwrap();
+    let mut p = project(
+        r##"{"settings":{"width":160,"height":90,"fps":30,"loudness":-14},"tracks":[
+          {"id":"v1","kind":"video","clips":[{"start":0,"duration":3,"color":"#203040"}]},
+          {"id":"a1","kind":"audio","clips":[{"start":0,"duration":3,"src":"mix.wav"}]}]}"##,
+    );
+    let opts = ExportOptions {
+        encode: EncodeOptions {
+            hardware: false,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let out = dir.path().join("loud.mp4");
+    let rep = export(&p, dir.path(), &out, &opts, &mut |_, _| true).unwrap();
+    let m = rep.loudness.expect("a loudness report");
+    assert!((m.output.lufs.unwrap() + 14.0).abs() < 0.5, "{m:?}");
+    assert!(m.output.true_peak.unwrap() <= -1.3, "{m:?}");
+    let file = fw_media::measure_file(&out).unwrap();
+    assert!((file.lufs.unwrap() + 14.0).abs() < 0.5, "{file:?}");
+    assert!(file.true_peak.unwrap() <= -1.3, "{file:?}");
+    // No target: no report, the mix goes out as it is.
+    p.settings.loudness = None;
+    let plain = dir.path().join("plain.mp4");
+    let rep = export(&p, dir.path(), &plain, &opts, &mut |_, _| true).unwrap();
+    assert!(rep.audio && rep.loudness.is_none());
+    let quiet = fw_media::measure_file(&plain).unwrap();
+    assert!(quiet.lufs.unwrap() < -20.0, "{quiet:?}");
+}
+
+#[test]
 fn in_out_and_loop_animations_move_the_clip() {
     let _gpu = gpu_lock();
     let dir = tempfile::tempdir().unwrap();

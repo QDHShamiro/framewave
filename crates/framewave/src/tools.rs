@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp};
+use crate::{ai, animate, duck, edit, html, media, meta, motion_blur, pro, ramp, sound};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -80,6 +80,9 @@ tools! {
     Render(media::RenderArgs) => "render", media::render;
     Proxy(edit::ProxyArgs) => "proxy", media::proxy;
     Silence(ai::SilenceArgs) => "silence", ai::silence;
+    Sfx(sound::SfxArgs) => "sfx", sound::sfx;
+    Duck(duck::DuckArgs) => "duck", duck::duck;
+    Loudness(sound::LoudnessArgs) => "loudness", sound::loudness;
     Transcribe(ai::TranscribeArgs) => "transcribe", ai::transcribe;
     Transcript(ai::TranscriptArgs) => "transcript", ai::transcript;
     CutWords(ai::CutWordsArgs) => "cut-words", ai::cut_words;
@@ -127,6 +130,7 @@ pub const READ_ONLY: &[&str] = &[
     "sheet",
     "transcript",
     "beats",
+    "loudness",
     "plugins",
     "plugin-check",
     "schema",

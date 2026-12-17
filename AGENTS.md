@@ -18,6 +18,8 @@ Work loop:
    - `beats` and `beatcut`: cut to music.
    - `look --style clean|full|velocity|montage|cine`: beat-synced looks. `velocity` cuts every two beats with fast-in speed curves, `montage` punches every beat with whip cuts, `cine` is a dark grade with grain.
    - `social`: all of the above in one step.
+   - `sfx <kind> --at 2.4,6`: sound effects made from code (whoosh, hit, riser, pop, ...) with their hit on each time; `beat` makes a demo song. `sfx --list` shows the kinds.
+   - `duck`: music dips under speech. `render --loudness -10.5` (social) or `-14` (YouTube) masters the sound; `loudness` measures it.
 4. **Check.** `sheet` returns one image of the whole edit. `frame --at <s>` returns one frame. Look at them before you render.
 5. **Render.** Run `render -o out.mp4`. Add `--scale 0.5` for a quick draft.
 

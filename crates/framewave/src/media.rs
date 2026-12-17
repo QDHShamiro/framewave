@@ -211,10 +211,32 @@ pub struct RenderArgs {
     #[arg(long)]
     #[serde(default)]
     pub no_hardware: bool,
+    /// Master the soundtrack to this loudness in LUFS (EBU R128): -10.5
+    /// for social video, -14 for YouTube; 0 = off. Overrides the project.
+    #[arg(long)]
+    pub loudness: Option<f64>,
+    /// True-peak ceiling in dBTP for loudness mastering (default -1.5).
+    #[arg(long)]
+    pub true_peak: Option<f64>,
 }
 
 pub fn render(a: RenderArgs) -> Result<Value> {
-    let doc = Doc::open(&a.project)?;
+    let mut doc = Doc::open(&a.project)?;
+    if a.loudness.is_some() || a.true_peak.is_some() {
+        // Checked like set_settings, but only for this export.
+        let op = fw_core::Op::SetSettings {
+            width: None,
+            height: None,
+            fps: None,
+            background: None,
+            motion_blur: None,
+            shutter_angle: None,
+            blur_samples: None,
+            loudness: a.loudness,
+            true_peak: a.true_peak,
+        };
+        fw_core::ops::apply(&mut doc.project, &op)?;
+    }
     let out = a.out.unwrap_or_else(|| side_file(&doc, "mp4"));
     let webm = out
         .extension()

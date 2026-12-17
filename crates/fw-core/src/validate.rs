@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -53,6 +54,9 @@ pub fn validate(p: &Project) -> Vec<Issue> {
             None,
             format!("background {} is not a #rrggbb colour", s.background),
         );
+    }
+    for m in loudness_issues(s) {
+        err(None, m);
     }
     let mut ids = HashSet::new();
     let mut track_ids = HashSet::new();
@@ -136,6 +140,39 @@ pub fn validate(p: &Project) -> Vec<Issue> {
     out
 }
 
+/// Loudness targets exports accept, in LUFS (0 turns mastering off).
+pub const LOUDNESS_RANGE: RangeInclusive<f64> = -40.0..=-5.0;
+/// True-peak ceilings loudness exports accept, in dBTP.
+pub const TRUE_PEAK_RANGE: RangeInclusive<f64> = -9.0..=0.0;
+
+/// Checks a loudness target in LUFS; the error names the valid values.
+pub fn check_loudness(lufs: f64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        lufs == 0.0 || LOUDNESS_RANGE.contains(&lufs),
+        "loudness {lufs} is out of range: use -40 to -5 LUFS (-10.5 for social video, -14 for YouTube) or 0 to turn it off"
+    );
+    Ok(())
+}
+
+/// Checks a true-peak ceiling in dBTP; the error names the valid values.
+pub fn check_true_peak(db: f64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        TRUE_PEAK_RANGE.contains(&db),
+        "true_peak {db} is out of range: use -9 to 0 dBTP (default -1.5)"
+    );
+    Ok(())
+}
+
+/// Loudness settings a hand-edited project may hold that `set_settings`
+/// would refuse; an export must not master to them.
+fn loudness_issues(s: &crate::model::Settings) -> Vec<String> {
+    let loudness = s.loudness.map_or(Ok(()), check_loudness);
+    [loudness, check_true_peak(s.true_peak)]
+        .into_iter()
+        .filter_map(|r| r.err().map(|e| format!("settings.{e}")))
+        .collect()
+}
+
 /// `#rgb`, `#rrggbb` or `#rrggbbaa` to straight RGBA in 0..1.
 pub fn parse_color(s: &str) -> Option<[f32; 4]> {
     let h = s.strip_prefix('#')?;
@@ -174,6 +211,32 @@ mod tests {
         let issues = validate(&p);
         assert!(issues.iter().any(|i| i.message.contains("duration")));
         assert!(issues.iter().any(|i| i.message.contains("exactly one")));
+    }
+
+    #[test]
+    fn loudness_settings_out_of_range_are_errors() {
+        let mut p = Project::default();
+        assert!(validate(&p).is_empty());
+        // A hand-edited file: the ceiling would let audio over full scale.
+        p.settings.loudness = Some(3.0);
+        p.settings.true_peak = 4.0;
+        let issues = validate(&p);
+        let msg: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+        assert_eq!(msg.len(), 2, "{msg:?}");
+        assert!(issues.iter().all(|i| i.level == Level::Error));
+        assert!(msg[0].starts_with("settings.loudness 3 ") && msg[0].contains("-40 to -5 LUFS"));
+        assert!(msg[1].starts_with("settings.true_peak 4 ") && msg[1].contains("-9 to 0 dBTP"));
+        // 0 means off; NaN is never a level.
+        p.settings.loudness = Some(0.0);
+        p.settings.true_peak = f64::NAN;
+        let issues = validate(&p);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].message.contains("true_peak NaN"), "{issues:?}");
+        p.settings.loudness = Some(f64::NAN);
+        p.settings.true_peak = -1.0;
+        assert_eq!(validate(&p).len(), 1);
+        p.settings.loudness = Some(-14.0);
+        assert!(validate(&p).is_empty());
     }
 
     #[test]

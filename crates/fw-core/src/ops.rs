@@ -119,7 +119,8 @@ pub enum Op {
     RemoveTransition {
         clip: String,
     },
-    /// Canvas size, frame rate, background colour or motion blur.
+    /// Canvas size, frame rate, background colour, motion blur or export
+    /// loudness.
     SetSettings {
         #[serde(default)]
         width: Option<u32>,
@@ -138,6 +139,13 @@ pub enum Op {
         /// Most motion blur samples per frame (0 = automatic).
         #[serde(default)]
         blur_samples: Option<u32>,
+        /// Export loudness in LUFS, -40 to -5 (-10.5 social, -14 YouTube);
+        /// 0 turns loudness mastering off.
+        #[serde(default)]
+        loudness: Option<f64>,
+        /// True-peak ceiling in dBTP for loudness exports, -9 to 0.
+        #[serde(default)]
+        true_peak: Option<f64>,
     },
     AddMarker {
         t: f64,
@@ -406,8 +414,18 @@ pub fn apply(p: &mut Project, op: &Op) -> Result<Applied> {
             motion_blur,
             shutter_angle,
             blur_samples,
+            loudness,
+            true_peak,
         } => {
             let s = &mut p.settings;
+            if let Some(l) = *loudness {
+                crate::validate::check_loudness(l)?;
+                s.loudness = (l != 0.0).then_some(l);
+            }
+            if let Some(tp) = *true_peak {
+                crate::validate::check_true_peak(tp)?;
+                s.true_peak = tp;
+            }
             if let Some(on) = motion_blur {
                 s.motion_blur.on = *on;
             }

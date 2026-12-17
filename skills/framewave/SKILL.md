@@ -34,6 +34,9 @@ Framewave edits a video through a project file (`*.fw.json`). Every tool runs as
 | Same look on many clips | `style edit.fw.json c1 c2 c3 c4` |
 | J or L cut | `detach edit.fw.json c3`, then `trim` the new audio clip |
 | Designed title, lower third, chart or card | `html edit.fw.json --code '<div class="card">…</div><style>…</style>' --at 1 --duration 3` (CSS animations play; check with `frame`) |
+| Sound effect on a moment | `sfx edit.fw.json whoosh --at 2.4` (`sfx --list` shows the kinds; `beat` makes a demo song) |
+| Music too loud under speech | `duck edit.fw.json` |
+| Loudness for TikTok/Reels or YouTube | `render edit.fw.json --loudness -10.5` (YouTube: `-14`); `loudness out.mp4` checks it |
 | Title or hook text | `text edit.fw.json "Wait for it" --at 0 --duration 2 --pop` |
 | Effect / transition | `plugins` to list them, then `effect <clip> <plugin> --param k=v` / `transition <clip> whip` |
 | Many precise edits | `apply` with a JSON list of ops (`schema ops`) |

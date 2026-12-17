@@ -43,6 +43,16 @@ pub struct Settings {
     /// Motion blur from movement, on by default.
     #[serde(default, skip_serializing_if = "MotionBlur::is_default")]
     pub motion_blur: MotionBlur,
+    /// Export loudness in LUFS (EBU R128), e.g. -10.5 for social video or
+    /// -14 for YouTube. Unset leaves the mix as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loudness: Option<f64>,
+    /// True-peak ceiling in dBTP for `loudness` exports.
+    #[serde(
+        default = "default_true_peak",
+        skip_serializing_if = "is_default_true_peak"
+    )]
+    pub true_peak: f64,
 }
 
 fn black() -> String {
@@ -50,6 +60,14 @@ fn black() -> String {
 }
 fn sample_rate() -> u32 {
     48_000
+}
+/// Default true-peak ceiling: -1.5 dBTP leaves room for lossy encoders.
+pub const DEFAULT_TRUE_PEAK: f64 = -1.5;
+fn default_true_peak() -> f64 {
+    DEFAULT_TRUE_PEAK
+}
+fn is_default_true_peak(v: &f64) -> bool {
+    *v == DEFAULT_TRUE_PEAK
 }
 
 impl Default for Settings {
@@ -61,6 +79,8 @@ impl Default for Settings {
             background: black(),
             sample_rate: 48_000,
             motion_blur: MotionBlur::default(),
+            loudness: None,
+            true_peak: DEFAULT_TRUE_PEAK,
         }
     }
 }

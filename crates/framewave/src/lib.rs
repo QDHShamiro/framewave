@@ -3,6 +3,7 @@
 
 pub mod ai;
 pub mod animate;
+pub mod duck;
 pub mod edit;
 pub mod html;
 pub mod mcp;
@@ -11,5 +12,6 @@ pub mod meta;
 pub mod motion_blur;
 pub mod pro;
 pub mod ramp;
+pub mod sound;
 pub mod store;
 pub mod tools;
