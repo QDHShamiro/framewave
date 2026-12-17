@@ -145,3 +145,126 @@ fn edit_undo_and_render_through_the_cli() {
     let len = probe["duration"].as_f64().unwrap();
     assert!((len - d).abs() < 0.15, "rendered {len}s, timeline {d}s");
 }
+
+/// Marker times, labels and `auto` (written by a tool) in project order.
+fn markers(dir: &Path) -> Vec<(f64, String, bool)> {
+    json(dir, &["markers", "p.fw.json"])["markers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            let label = m["label"].as_str().unwrap_or_default().to_string();
+            (m["t"].as_f64().unwrap(), label, m["auto"] == true)
+        })
+        .collect()
+}
+
+#[test]
+fn markers_add_remove_clear_and_undo() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    json(dir, &["new", "p.fw.json"]);
+    let r = json(
+        dir,
+        &[
+            "markers",
+            "p.fw.json",
+            "--add",
+            "2.5:chorus",
+            "--add",
+            "1",
+            "--add",
+            "4:section:drop",
+        ],
+    );
+    assert_eq!(r["count"], 3, "{r}");
+    let want = [(1.0, ""), (2.5, "chorus"), (4.0, "section:drop")];
+    let got = markers(dir);
+    assert_eq!(got.len(), 3);
+    for ((t, l, auto), (wt, wl)) in got.iter().zip(want) {
+        assert_eq!((*t, l.as_str(), *auto), (wt, wl, false));
+    }
+
+    // Remove takes the nearest marker within one frame, else says why.
+    assert_eq!(
+        json(dir, &["markers", "p.fw.json", "--remove", "2.51"])["count"],
+        2
+    );
+    let (good, err) = fw(dir, &["markers", "p.fw.json", "--remove", "3"]);
+    assert!(!good && err.contains("within one frame"), "{err}");
+    let (good, err) = fw(dir, &["markers", "p.fw.json", "--add", "soon"]);
+    assert!(!good && err.contains("T:LABEL"), "{err}");
+
+    // Clear by prefix keeps the rest; undo brings the cleared ones back.
+    let r = json(dir, &["markers", "p.fw.json", "--clear", "section:*"]);
+    assert_eq!(r["count"], 1, "{r}");
+    assert_eq!(markers(dir)[0].0, 1.0);
+    ok(dir, &["undo", "p.fw.json"]);
+    assert_eq!(markers(dir).len(), 2);
+}
+
+#[test]
+fn beats_mark_replaces_only_beat_markers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // 16 s at 120 bpm: a low kick on every beat, a bass line from 8 s.
+    let song = "aevalsrc='0.5*sin(2*PI*55*t)*exp(-12*mod(t,0.5))\
+                +if(gte(t,8),0.45*sin(2*PI*45*t),0)':s=22050:d=16";
+    if !ffmpeg(dir, &["-f", "lavfi", "-i", song, "music.wav"]) {
+        eprintln!("skipped: no ffmpeg");
+        return;
+    }
+    json(dir, &["new", "p.fw.json"]);
+    // Your own markers stay, also one labelled like the ones beats writes.
+    let add = [
+        "markers",
+        "p.fw.json",
+        "--add",
+        "0.7:mine",
+        "--add",
+        "3:drop",
+    ];
+    json(dir, &add);
+    let (good, err) = fw(dir, &["beats", "music.wav", "--mark"]);
+    assert!(!good && err.contains("--into"), "{err}");
+
+    let mark = ["beats", "music.wav", "--mark", "--into", "p.fw.json"];
+    let b = json(dir, &mark);
+    let count = b["count"].as_u64().unwrap() as usize;
+    assert!((28..=34).contains(&count), "{b}");
+    assert!(b["onsets"].as_array().is_some_and(|o| !o.is_empty()), "{b}");
+    assert_eq!(b["marked"]["replaced"], 0, "{b}");
+    let is_beat = |l: &str| l == "beat" || l == "downbeat";
+    let first = markers(dir);
+    assert_eq!(first.iter().filter(|(_, l, _)| is_beat(l)).count(), count);
+    assert_eq!(
+        first.iter().filter(|(_, l, _)| l == "downbeat").count(),
+        b["bars"].as_u64().unwrap() as usize
+    );
+    let added = b["marked"]["added"].as_u64().unwrap() as usize;
+    assert_eq!(first.iter().filter(|m| m.2).count(), added, "{first:?}");
+    let mine = |m: &[(f64, String, bool)]| -> Vec<(f64, String)> {
+        m.iter()
+            .filter(|m| !m.2)
+            .map(|(t, l, _)| (*t, l.clone()))
+            .collect()
+    };
+    let want = [(0.7, "mine".to_string()), (3.0, "drop".to_string())];
+    assert_eq!(mine(&first), want);
+
+    // A second run replaces its own markers, here 2 s later, and keeps mine.
+    let again = json(dir, &[&mark[..], &["--offset", "2"][..]].concat());
+    assert_eq!(again["marked"]["replaced"], added, "{again}");
+    let moved = markers(dir);
+    assert_eq!(moved.len(), first.len());
+    assert_eq!(mine(&moved), want);
+    let beat_times = |m: &[(f64, String, bool)]| -> Vec<f64> {
+        m.iter()
+            .filter(|(_, l, _)| is_beat(l))
+            .map(|(t, _, _)| *t)
+            .collect()
+    };
+    for (a, b) in beat_times(&first).iter().zip(beat_times(&moved)) {
+        assert!((b - a - 2.0).abs() < 1e-6, "{a} -> {b}");
+    }
+}

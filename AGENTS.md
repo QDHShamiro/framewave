@@ -15,7 +15,7 @@ Work loop:
    - `transcribe`, then `cut-words`: edit by text. Use `--phrase "..."`, `--words 12-15` or `--fillers`.
    - `captions`: burn in captions. `--words karaoke` lights up each word as it is spoken.
    - `reframe`: make it vertical.
-   - `beats` and `beatcut`: cut to music.
+   - `beats` and `beatcut`: cut to music. `beats` gives beats, bar starts, the drop and sections; `beats --mark` writes them as markers (a new run replaces only those and keeps yours), and `markers` lists, adds and clears markers. `beatcut --pattern 2,2,1,1` sets shot lengths in beats.
    - `look --style clean|full|velocity|montage|cine`: beat-synced looks. `velocity` cuts every two beats with fast-in speed curves, `montage` punches every beat with whip cuts, `cine` is a dark grade with grain.
    - `social`: all of the above in one step.
 4. **Check.** `sheet` returns one image of the whole edit. `frame --at <s>` returns one frame. Look at them before you render.

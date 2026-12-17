@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{ai, animate, edit, html, media, meta, motion_blur, pro, ramp};
+use crate::{ai, animate, edit, html, markers, media, meta, motion_blur, pro, ramp};
 
 macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
@@ -85,6 +85,7 @@ tools! {
     CutWords(ai::CutWordsArgs) => "cut-words", ai::cut_words;
     Captions(ai::CaptionsArgs) => "captions", ai::captions;
     Beats(ai::BeatsArgs) => "beats", ai::beats;
+    Markers(markers::MarkersArgs) => "markers", markers::markers;
     Beatcut(ai::BeatcutArgs) => "beatcut", ai::beatcut;
     Reframe(ai::ReframeArgs) => "reframe", ai::reframe;
     Look(ai::LookArgs) => "look", ai::look;
@@ -126,7 +127,6 @@ pub const READ_ONLY: &[&str] = &[
     "frame",
     "sheet",
     "transcript",
-    "beats",
     "plugins",
     "plugin-check",
     "schema",

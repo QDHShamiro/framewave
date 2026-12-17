@@ -23,7 +23,8 @@ framewave render clip.fw.json -o clip.mp4
   - edit by text (`transcribe`, then `cut-words`, including filler words)
   - burn-in captions (`captions`), with karaoke words synced to the speech (`--words karaoke`)
   - auto vertical (`reframe`)
-  - beat detection and cutting to music (`beats`, `beatcut`)
+  - beat detection and cutting to music (`beats`, `beatcut`, `markers`). `beats` finds the tempo, beats, bar starts (`downbeats`), onsets, the drop (where the bass comes in, with `drop_db` and `drop_confident`) and the song's sections (`calm`, `build`, `drop`, `outro`). `--mark` writes them as timeline markers (`beat`, `downbeat`, `drop`, `section:<kind>`), into the source project or `--into PROJECT` for a music file, with `--offset S` when the music starts later. They carry `auto: true`, and running it again replaces only those; your own markers stay, also ones labelled `drop` or `beat`. `info` counts the beat grid instead of listing it. `markers` lists them as JSON and adds (`--add 12.5:chorus`), removes (`--remove 12.5`, nearest within a frame) or clears them (`--clear section:*`, `--clear all`)
+  - `beatcut` cuts on whole frames and never after the beat (`--early N` cuts N frames sooner). Shot lengths come from `--every` (default 2 beats) or `--pattern 2,2,1,1`, starting `--offset N` beats in or on the first bar (`--downbeats`). With a clear drop it cuts twice as fast in builds and drops and puts a cut on every drop and section start (`--no-sections` keeps one speed). Each shot shows footage not shown before until all of it is used (`repeats` in the result counts the rest); a still is one shot's worth, and a file given twice counts once. The videos are muted unless `--keep-audio`
   - a social-media look synced to the beat (`look`): `clean`, `full`, `velocity` (pieces of two beats that shoot in fast and land on normal speed), `montage` (punch on every beat, whip cuts, speed curves, shake on drops) or `cine` (calm hard cuts, dark contrast grade, grain)
   - everything in one step (`social`)
 - **One-click animations like CapCut.** 18 in/out presets (pop, slide, whip, drop, bounce, wipe, blur...), 8 loops (pulse, float, wiggle, shake...) and 6 text animations (typewriter, word by word, pop, karaoke). `animate clip.fw.json c1 --in pop --loop pulse --text karaoke`. They stack on top of keyframes.
@@ -115,7 +116,7 @@ The server tells the agent its work loop: `new`/`info` → edit → `sheet` to c
 | Project | `new`, `info`, `validate`, `undo`, `redo`, `schema` |
 | Edit | `add`, `text`, `split`, `trim`, `move`, `delete`, `cut`, `set`, `keyframe`, `animate`, `ramp`, `slip`, `roll`, `style`, `detach`, `html`, `effect`, `transition`, `apply` (many ops at once) |
 | Look & export | `probe`, `frame`, `sheet`, `render`, `proxy` |
-| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `beatcut`, `reframe`, `look`, `social` |
+| Smart | `silence`, `transcribe`, `transcript`, `cut-words`, `captions`, `beats`, `markers`, `beatcut`, `reframe`, `look`, `social` |
 | Plugins | `plugins`, `plugin-new`, `plugin-check`, `doctor` |
 
 `framewave <command> --help` shows the options. Every command prints JSON or short text, so it is easy to script.

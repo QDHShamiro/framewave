@@ -5,6 +5,7 @@ pub mod ai;
 pub mod animate;
 pub mod edit;
 pub mod html;
+pub mod markers;
 pub mod mcp;
 pub mod media;
 pub mod meta;
