@@ -6,6 +6,7 @@
 
 pub mod beats;
 pub mod captions;
+pub mod looks;
 pub mod reframe;
 pub mod silence;
 pub mod social;

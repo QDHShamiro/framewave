@@ -9,14 +9,14 @@ Start the MCP server with `framewave mcp`. You can also call the same tools as `
 Work loop:
 
 1. **Start.** `new <project.fw.json> --media a.mp4 b.mp4` sets size and fps from the first video. Use `--preset vertical|square|portrait|uhd` for another shape. For an existing project, run `info` first: it shows one short line per clip, with ids like `c3`, and any problems.
-2. **Edit.** Use the small tools: `split`, `trim`, `cut`, `delete`, `move`, `text`, `effect`, `transition`, `set`, `keyframe`. Use `apply` to send many ops in one step, which is also one undo. `keyframe --remove` deletes a key; eases are linear, in, out, in_out, sine, circ, back, expo, bounce, elastic, hold. `animate <clip> --in pop --out fade --loop pulse --text karaoke` adds ready-made animations (`none` removes one; a wrong name lists the valid ones). `ramp <clip> montage|hero|bullet|flash_in|flash_out|speed_up|slow_down|none` sets a speed curve and keeps the same footage. Effects `mask`, `chroma_key` and `luma_key` cut out parts of a clip; `set <clip> blend overlay` (or soft_light, hard_light, darken, lighten, difference, exclusion, color_dodge, color_burn, add, screen, multiply) mixes it with what is below. `framewave schema ops` lists every op.
+2. **Edit.** Use the small tools: `split`, `trim`, `cut`, `delete`, `move`, `text`, `effect`, `transition`, `set`, `keyframe`. Use `apply` to send many ops in one step, which is also one undo. `keyframe --remove` deletes a key; eases are linear, in, out, in_out, sine, circ, back, expo, bounce, elastic, hold. `animate <clip> --in pop --out fade --loop pulse --text karaoke` adds ready-made animations (`none` removes one; a wrong name lists the valid ones). `ramp <clip> montage|hero|bullet|flash_in|flash_out|speed_up|slow_down|jump_cut|none` sets a speed curve and keeps the same footage (later clips move along). Pro edits: `slip <clip> <seconds>` shows other footage in place, `roll <clip> <seconds>` moves the cut at the end of the clip, `style <from> <to...>` copies transform, effects, animation, blend and text style (`--only effects,blend`), `detach <clip>` moves a video's sound to an audio track for J and L cuts. Effects `mask`, `chroma_key` and `luma_key` cut out parts of a clip; `set <clip> blend overlay` (or soft_light, hard_light, darken, lighten, difference, exclusion, color_dodge, color_burn, add, screen, multiply) mixes it with what is below. `framewave schema ops` lists every op.
 3. **Smart helpers.**
    - `silence`: cut pauses.
    - `transcribe`, then `cut-words`: edit by text. Use `--phrase "..."`, `--words 12-15` or `--fillers`.
    - `captions`: burn in captions. `--words karaoke` lights up each word as it is spoken.
    - `reframe`: make it vertical.
    - `beats` and `beatcut`: cut to music.
-   - `look`: zoom and flash on the beat.
+   - `look --style clean|full|velocity|montage|cine`: beat-synced looks. `velocity` cuts every two beats with fast-in speed curves, `montage` punches every beat with whip cuts, `cine` is a dark grade with grain.
    - `social`: all of the above in one step.
 4. **Check.** `sheet` returns one image of the whole edit. `frame --at <s>` returns one frame. Look at them before you render.
 5. **Render.** Run `render -o out.mp4`. Add `--scale 0.5` for a quick draft.
