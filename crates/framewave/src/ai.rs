@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use clap::Args;
 use fw_ai::beats::{self, Beats};
 use fw_ai::captions::CaptionStyle;
