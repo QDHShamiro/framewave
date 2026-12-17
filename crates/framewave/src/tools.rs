@@ -16,7 +16,7 @@ macro_rules! tools {
     ($( $Variant:ident($Args:ty) => $name:literal, $func:path; )*) => {
         #[derive(Debug, clap::Subcommand)]
         pub enum Tool {
-            $( #[command(name = $name)] $Variant($Args), )*
+            $( #[command(name = $name, allow_negative_numbers = true)] $Variant($Args), )*
         }
 
         impl Tool {
@@ -203,6 +203,44 @@ pub fn parse_kv(s: &str) -> Result<Kv, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negative_numbers_are_values_not_flags() {
+        #[derive(clap::Parser)]
+        struct Cli {
+            #[command(subcommand)]
+            tool: Tool,
+        }
+        use clap::Parser;
+        for args in [
+            &[
+                "fw",
+                "keyframe",
+                "p.fw.json",
+                "c1",
+                "transform.x",
+                "--t",
+                "1",
+                "--v",
+                "-160",
+            ][..],
+            &[
+                "fw",
+                "text",
+                "p.fw.json",
+                "hi",
+                "--x",
+                "-640",
+                "--y",
+                "-400",
+            ],
+            &["fw", "set", "p.fw.json", "c1", "transform.rotation", "-4"],
+            &["fw", "slip", "p.fw.json", "c1", "-0.5"],
+        ] {
+            let r = Cli::try_parse_from(args);
+            assert!(r.is_ok(), "{args:?}: {}", r.err().unwrap());
+        }
+    }
 
     #[test]
     fn every_tool_has_description_and_object_schema() {
