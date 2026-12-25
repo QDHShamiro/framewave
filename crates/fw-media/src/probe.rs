@@ -122,7 +122,7 @@ fn num(v: &serde_json::Value) -> Option<f64> {
 fn rate(s: &str) -> Option<f64> {
     let (a, b) = s.split_once('/')?;
     let (a, b): (f64, f64) = (a.parse().ok()?, b.parse().ok()?);
-    (b > 0.0 && a > 0.0).then(|| a / b)
+    (b > 0.0 && a > 0.0).then_some(a / b)
 }
 
 pub fn parse(path: &Path, v: &serde_json::Value, size: u64) -> Result<MediaInfo> {

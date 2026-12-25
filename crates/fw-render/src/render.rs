@@ -629,6 +629,10 @@ impl Renderer {
                 };
                 match tex {
                     Ok(tex) => Ok(Some(Layer { tex, size: base })),
+                    // Fail the render rather than leave the layer out.
+                    Err(e) if e.is::<fw_media::html::BrowserLost>() => {
+                        Err(e.context(format!("clip {}", c.id)))
+                    }
                     Err(e) => {
                         self.warnings.insert(format!("clip {}: {e:#}", c.id));
                         Ok(None)
